@@ -1176,7 +1176,7 @@ function tickSim(rawDt){
       const dx=st.x-bot.x,dz=st.z-bot.z,dist=Math.hypot(dx,dz);
       if(dist<.36){bot.mode="use";bot.actionT=(typeof milaActionDuration==="function"?milaActionDuration(bot):(bot.task==="rest"?3.2:2.35));bot.moving=false;turnToward(bot,st.x+(bot.id==="grok"?.4:-.4),st.z,1);}
       else{
-        const sp=bot.speed*(bot.energy<22?.72:1)*(bot.health<28?.58:bot.health<50?.82:1),ux=dx/dist,uz=dz/dist;
+        let ux=dx/dist,uz=dz/dist;if(typeof milaSteerAroundFire==='function'){const av=milaSteerAroundFire(bot,ux,uz);ux=av[0];uz=av[1];}const sp=bot.speed*(bot.energy<22?.72:1)*(bot.health<28?.58:bot.health<50?.82:1);
         bot.x+=ux*sp*dt;bot.z+=uz*sp*dt;bot.moving=true;bot.walk+=sp*dt*2.5;turnToward(bot,st.x,st.z,dt);
         if(bot.onRaft&&bot.raftId!=="nouveau"&&Math.hypot(bot.x-staticWorld.raft.x,bot.z-staticWorld.raft.z)>1.45)bot.onRaft=false;
       }
@@ -1667,8 +1667,9 @@ MILA_RECIPES.radeau={id:'radeau',nom:'radeau de haute mer',type:'construction',c
 milaBuilt.radeau=false;
 const milaRaft={x:4.9,z:29.15,homeX:4.9,homeZ:29.15,yaw:-.5,deck:.44,built:false};
 const MILA_NAV={retour:{x:4.9,z:29.15,label:'le rivage'},large:{x:1.1,z:33.5,label:'le large'},est:{x:14.2,z:29.7,label:'l’est de l’île'}};
-const MILA_DESTS={camp:{x:8.48,z:23.72,label:'le camp'},feu:{x:9.24,z:22.03,label:'le feu'},eau:{x:10.02,z:21.55,label:'la réserve d’eau'},nourriture:{x:5.58,z:22.62,label:'les vivres'},abri:{x:7.14,z:21.42,label:'l’abri'},plage:{x:4.25,z:25.15,label:'la plage'},falaise:{x:11.15,z:24.25,label:'la falaise'},grotte:{x:11.42,z:19.1,label:'la grotte'},radeau:{x:6.55,z:25.55,label:'l’ancien radeau'},nouveau_radeau:{x:4.9,z:29.15,label:'le chantier du radeau'}};
+const MILA_DESTS={camp:{x:8.48,z:23.72,label:'le camp'},feu:{x:9.24,z:22.03,label:'le feu'},eau:{x:10.75,z:21.1,label:'la réserve d’eau'},nourriture:{x:5.58,z:22.62,label:'les vivres'},abri:{x:7.14,z:21.42,label:'l’abri'},plage:{x:4.25,z:25.15,label:'la plage'},falaise:{x:11.15,z:24.25,label:'la falaise'},grotte:{x:11.42,z:19.1,label:'la grotte'},radeau:{x:6.55,z:25.55,label:'l’ancien radeau'},nouveau_radeau:{x:4.9,z:29.15,label:'le chantier du radeau'}};
 const MILA_CLIMBS={rocher:{x:12.85,z:17.05,height:2.35,label:'le rocher'},palmier:{x:13.55,z:26.15,height:2.6,label:'le palmier'},falaise:{x:11.85,z:17.15,height:3.0,label:'la paroi rocheuse'}};
+STATIONS.eau={x:10.75,z:21.1,label:'la réserve d’eau'};
 for(const k in MILA_CLIMBS){const c=MILA_CLIMBS[k];STATIONS['climb_'+k]={x:c.x,z:c.z,label:c.label};}
 STATIONS.nouveau_radeau={x:4.9,z:29.15,label:'le chantier du radeau'};
 for(const k in MILA_NAV)STATIONS['nav_'+k]={x:MILA_NAV[k].x,z:MILA_NAV[k].z,label:MILA_NAV[k].label};
@@ -1730,10 +1731,10 @@ milaSensors=function(bot){
 function milaHazards(bot,dt){
   if(!bot.alive||bot.onRaft)return;
   const fd=Math.hypot(bot.x-staticWorld.fire.x,bot.z-staticWorld.fire.z);
-  if(fd<1.18){
-    const rate=fd<.55?34:fd<.85?20:9;
-    bot.burn=Math.max(bot.burn||0,fd<.55?1:fd<.85?.72:.45);
-    milaApplyInjury(bot,rate*dt,'feu',fd<.55?'brûlure profonde dans les flammes':'brûlure par le feu',fd<.55?55:36);
+  if(fd<.9){
+    const rate=fd<.46?36:fd<.66?20:9;
+    bot.burn=Math.max(bot.burn||0,fd<.46?1:fd<.66?.72:.45);
+    milaApplyInjury(bot,rate*dt,'feu',fd<.46?'brûlure profonde dans les flammes':'brûlure par le feu',fd<.46?55:36);
     if(bot.posture==='debout'&&bot.health<45)bot.posture='agenouille';
   }else bot.burn=Math.max(0,(bot.burn||0)-dt*.45);
   const depth=-terrainHeight(bot.x,bot.z);
@@ -1743,6 +1744,16 @@ function milaHazards(bot,dt){
       if(bot.energy<=3)milaApplyInjury(bot,6*dt,'noyade','épuisement dans l’eau, il coule',28);
     }else milaApplyInjury(bot,(3.2+depth*7)*dt,'noyade','tête sous l’eau, il se noie',32);
   }
+}
+function milaSteerAroundFire(bot,ux,uz){
+  const fx=staticWorld.fire.x-bot.x,fz=staticWorld.fire.z-bot.z,fd=Math.hypot(fx,fz);
+  if(bot._fireIntent)return [ux,uz];
+  if(fd<.001||fd>1.9)return [ux,uz];
+  const dot=ux*fx+uz*fz;if(dot<=0&&fd>1.1)return [ux,uz];
+  const rX=-fx/fd,rZ=-fz/fd,side=(ux*(-rZ)+uz*rX)>=0?1:-1;
+  const out=fd<1.28?1.15:(dot>0?.55:.15);
+  let nx=ux*.22+side*(-rZ)*.95+rX*out,nz=uz*.22+side*rX*.95+rZ*out;
+  const l=Math.hypot(nx,nz)||1;return [nx/l,nz/l];
 }
 function milaDropFromClimb(bot){
   const h=bot.climbOffset||0;bot.climbOffset=0;bot.posture='debout';bot.climbSite='';
@@ -1938,6 +1949,7 @@ milaResolveTask=function(bot){
 };
 const setTaskOriginal=setTask;
 setTask=function(bot,task,station){
+  if(task!=='walk'||String(station||'').indexOf('dest_feu')<0)bot._fireIntent=false;
   if(bot.task==='playdead'&&task!=='fight'){bot.playingDead=false;}
   if(!['climb','descend','fight'].includes(task)&&bot.climbOffset>0)milaDropFromClimb(bot);
   if(!['fight','climb','descend'].includes(task)&&['couche','assis','agenouille','rampe','mort'].includes(bot.posture))bot.posture='debout';
@@ -1962,6 +1974,7 @@ function milaGoDestination(bot,dest){
   if(bot.onRaft&&bot.raftId==='nouveau'){bot.onRaft=false;bot.raftId='';bot.x=milaRaft.x+.35;bot.z=milaRaft.z-.45;milaRaft.x=milaRaft.homeX;milaRaft.z=milaRaft.homeZ;logJudge(bot.name+' redescend du radeau avant de marcher.',false,'move');}
   if(bot.climbOffset>0)milaDropFromClimb(bot);
   const d=MILA_DESTS[dest];STATIONS['dest_'+dest]={x:d.x,z:d.z,label:d.label};
+  bot._fireIntent=(dest==='feu');
   setTaskOriginal(bot,'walk','dest_'+dest);bot.posture='debout';bot.think=0;bot.moving=true;
   if(dest==='feu')logJudge(bot.name+' marche droit vers les flammes.',true,'danger');
   return true;
@@ -2116,7 +2129,7 @@ function milaTickBodyTask(bot,dt){
     const dx=st.x-bot.x,dz=st.z-bot.z,dist=Math.hypot(dx,dz);
     if(dist<.36){bot.mode='use';bot.actionT=milaActionDuration(bot);bot.moving=false;turnToward(bot,st.x+(bot.id==='grok'?.4:-.4),st.z,1);}
     else if(!(humanControl&&bot.id==='twin'&&performance.now()-(milaPlayer.movedAt||0)<70)){
-      const sp=bot.speed*(bot.energy<22?.72:1)*(bot.health<28?.58:bot.health<50?.82:1),ux=dx/dist,uz=dz/dist;
+      let ux=dx/dist,uz=dz/dist;if(typeof milaSteerAroundFire==='function'){const av=milaSteerAroundFire(bot,ux,uz);ux=av[0];uz=av[1];}const sp=bot.speed*(bot.energy<22?.72:1)*(bot.health<28?.58:bot.health<50?.82:1);
       bot.x+=ux*sp*dt;bot.z+=uz*sp*dt;bot.moving=true;bot.walk+=sp*dt*2.5;turnToward(bot,st.x,st.z,dt);
     }
   }else if(bot.mode==='use'){
