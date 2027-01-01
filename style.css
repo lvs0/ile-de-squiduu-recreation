@@ -184,7 +184,7 @@ body.me-on #playerbar{display:block}
 #p-stats b{color:#fff2dd;font-weight:650}
 #p-thought{margin-left:auto;max-width:46%;color:#b8b1a4;text-transform:none;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #p-inv{font-size:10px;color:#a9a290;letter-spacing:.03em;margin-bottom:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pb-row{display:flex;gap:5px;overflow-x:auto;padding:2px 1px 4px;scrollbar-width:thin;scrollbar-color:rgba(255,190,120,.35) transparent}
+.pb-row{display:flex;flex-wrap:wrap;gap:5px;overflow:visible;padding:2px 1px 4px}
 .pb-row button{flex:0 0 auto;border:1px solid rgba(255,255,255,.13);border-radius:9px;background:linear-gradient(180deg,rgba(51,56,66,.86),rgba(26,29,36,.92));color:#e8e2d6;font:inherit;font-size:9.5px;letter-spacing:.06em;padding:7px 9px;cursor:pointer;white-space:nowrap}
 .pb-row button:hover{border-color:rgba(255,190,120,.55);color:#ffe4be}
 #p-menu{display:none;flex-wrap:wrap;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid rgba(255,255,255,.08)}
