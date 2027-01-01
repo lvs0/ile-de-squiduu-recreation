@@ -663,6 +663,13 @@ function drawRobot(bot,t,activeId,speakerId){
     const g=.5+.5*Math.sin(t*6.6+bot.phase*.3);
     rab=lerp(rab,.38,.75);rsw=lerp(rsw,-.52-.23*g,.82);relb=lerp(relb,-1.02-.23*g,.86);relbz=lerp(relbz,.11,.8);
   }
+  if(bot.mode==="use"){
+    if(bot.task==="drink"){rsw=-1.26+.08*Math.sin(t*5.2+bot.phase);relb=-1.48;relbz=.12;rab=.28;}
+    else if(bot.task==="eat"){const m=Math.sin(t*6.1+bot.phase);rsw=-1.12+.18*m;relb=-1.55+.12*m;relbz=.12;rab=.28;}
+    else if(bot.task==="rest"){rab=.2;lab=.2;rsw=-.28;lsw=-.28;relb=-.55;lelb=-.55;relbz=.08;lelbz=-.08;}
+    else if(bot.task==="chop"){const sw=Math.sin(t*7.2+bot.phase);rab=.2;rsw=-1.25+.7*sw;relb=-.45-.25*Math.max(0,-sw);lsw=-.85-.12*sw;lelb=-.45;}
+    else if(bot.task==="gather"||bot.task==="craft"||bot.task==="fish"){const sw=Math.sin(t*5.6+bot.phase);rab=.25;lab=.32;rsw=-1.05+.22*sw;relb=-.55+.25*sw;lsw=-.82-.18*sw;lelb=-.5;relbz=.08;lelbz=-.08;}
+  }
   for(const s of [-1,1]){
     const ab=s>0?rab:lab,sw=s>0?rsw:lsw,elb=s>0?relb:lelb,elbz=s>0?relbz:lelbz;
     drawEll(root,s*.38,1.44,0,.117,.117,.117,joint,0);
@@ -672,6 +679,7 @@ function drawRobot(bot,t,activeId,speakerId){
     const fore=m4mul(up,m4mul(m4RZ(elbz),m4RX(elb)));
     drawEll(fore,0,-.155,0,.082,.17,.082,ivory,0);
     drawEll(fore,0,-.33,0,.078,.086,.078,dark2,0);
+    if(s===1&&typeof milaDrawHeldTool==="function")milaDrawHeldTool(bot,fore,t);
   }
 }
 
@@ -890,6 +898,7 @@ function drawScene(time){
   gl.bindVertexArray(staticVAO);gl.drawArrays(gl.TRIANGLES,0,staticCount);
   gl.bindVertexArray(sphereVAO);
   for(const bot of robots)drawRobot(bot,time,active,speaker);
+  if(typeof milaDrawWorldProps==="function")milaDrawWorldProps(time);
   // Flammes additives
   gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);gl.depthMask(false);
   gl.useProgram(progFlame);gl.bindVertexArray(flameVAO);
@@ -1068,7 +1077,7 @@ function finishUse(bot){
     if(supplies.water.stock>0){
       supplies.water.stock--;bot.thirst=Math.min(100,bot.thirst+(supplies.water.stock>=0?44:34));bot.energy=Math.min(100,bot.energy+3);
       logJudge(bot.name+" boit à la réserve d’eau.",false,"drink");
-      const canHoard=bot.aiHoard===true?((bot.stash.water<2)&&supplies.water.stock>=2):bot.aiHoard===false?false:((bot.id==="grok"&&supplies.water.stock>=2&&bot.stash.water<2)||(bot.id==="chatgpt"&&supplies.water.stock<=4&&supplies.water.stock>=1&&bot.stash.water<1));
+      const canHoard=bot.aiHoard===true?((bot.stash.water<(bot.capacity||2))&&supplies.water.stock>=2):bot.aiHoard===false?false:((bot.id==="grok"&&supplies.water.stock>=2&&bot.stash.water<2)||(bot.id==="chatgpt"&&supplies.water.stock<=4&&supplies.water.stock>=1&&bot.stash.water<1));
       if(canHoard){supplies.water.stock--;bot.stash.water++;logJudge(bot.id==="grok"?"Grok détourne une dose d’eau vers sa cachette, loin des regards.":"ChatGPT met discrètement une dose d’eau de côté.",true,"steal");}
     }else if(takeFromStash(bot,"water")){
       bot.thirst=Math.min(100,bot.thirst+37);logJudge(bot.name+" boit une dose d’eau sortie de sa cachette personnelle.",true,"stash");
@@ -1081,7 +1090,7 @@ function finishUse(bot){
     if(supplies.food.stock>0){
       supplies.food.stock--;bot.hunger=Math.min(100,bot.hunger+42);bot.energy=Math.min(100,bot.energy+3);
       logJudge(bot.name+" mange une ration depuis les caisses de vivres.",false,"eat");
-      const canHoard=bot.aiHoard===true?((bot.stash.food<2)&&supplies.food.stock>=2):bot.aiHoard===false?false:((bot.id==="grok"&&supplies.food.stock>=2&&bot.stash.food<2)||(bot.id==="chatgpt"&&supplies.food.stock<=4&&supplies.food.stock>=1&&bot.stash.food<1));
+      const canHoard=bot.aiHoard===true?((bot.stash.food<(bot.capacity||2))&&supplies.food.stock>=2):bot.aiHoard===false?false:((bot.id==="grok"&&supplies.food.stock>=2&&bot.stash.food<2)||(bot.id==="chatgpt"&&supplies.food.stock<=4&&supplies.food.stock>=1&&bot.stash.food<1));
       if(canHoard){supplies.food.stock--;bot.stash.food++;logJudge(bot.id==="grok"?"Grok glisse une ration dans son compartiment dorsal.":"ChatGPT réserve une ration dans un repli de sa coque.",true,"steal");}
     }else if(takeFromStash(bot,"food")){
       bot.hunger=Math.min(100,bot.hunger+34);logJudge(bot.name+" mange une ration cachée.",true,"stash");
@@ -1147,7 +1156,7 @@ function socialExchange(){
 function tickSim(rawDt){
   const dt=Math.min(.12,rawDt)*sim.speed;
   if(sim.ended){return;}
-  sim.time+=dt;sim.real+=rawDt;
+  sim.time+=dt;sim.real+=rawDt;if(typeof milaTickWorld==="function")milaTickWorld(dt);
   if(sim.real>=sim.nextSocial){sim.nextSocial=sim.real+12.5;socialExchange();}
   const chattering=performance.now()<sim.socialPauseUntil&&botGPT.alive&&botGrok.alive;
   for(const bot of [botGPT,botGrok]){
@@ -1347,3 +1356,225 @@ async function aiCheckHealth(){
 }
 aiBadge();setTimeout(aiCheckHealth,350);
 setInterval(()=>{if(aiLive.online&&Date.now()-aiLive.lastOk>110000)aiCheckHealth();},20000);
+
+
+/* ============================================================
+   MILA — monde matériel : ramasser, couper, pêcher, fabriquer,
+   construire. Les modèles voient l’inventaire et les ressources.
+   ============================================================ */
+const MILA_RECIPES={
+  couteau:{id:'couteau',nom:'couteau en silex',type:'outil',cost:{silex:1,fibre:1},time:4.2,desc:'Permet de couper fibres et noix en plus grande quantité.'},
+  hache:{id:'hache',nom:'hache de pierre',type:'outil',cost:{pierre:1,bois:1,fibre:1},time:5.4,desc:'Permet de couper du bois par lots de trois.'},
+  gourde:{id:'gourde',nom:'gourde en coque',type:'outil',cost:{noix:1,fibre:1},time:3.6,desc:'Ajoute une place de réserve personnelle pour l’eau.'},
+  panier:{id:'panier',nom:'panier tressé',type:'outil',cost:{fibre:2,bois:1},time:4.6,desc:'Ajoute deux places de réserve personnelle.'},
+  lance:{id:'lance',nom:'lance à poisson',type:'outil',cost:{bois:1,fibre:1,silex:1},time:4.8,desc:'Permet de pêcher au bord de l’eau.'},
+  collecteur_eau:{id:'collecteur_eau',nom:'collecteur d’eau',type:'construction',cost:{bois:2,pierre:1,fibre:1},time:7.2,desc:'Verse régulièrement une dose d’eau filtrée dans la réserve commune.'},
+  fumoir:{id:'fumoir',nom:'fumoir à poisson',type:'construction',cost:{bois:2,pierre:2,fibre:1},time:7.6,desc:'Le poisson fumé nourrit beaucoup plus.'},
+  abri_renforce:{id:'abri_renforce',nom:'abri renforcé',type:'construction',cost:{bois:2,fibre:2,pierre:1},time:6.8,desc:'Le repos sous cet abri restaure davantage.'}
+};
+const MILA_NODES=[
+  {id:'bois_camp',type:'bois',label:'branches mortes',x:8.95,z:23.25,amount:7,max:7,regen:22,rot:.5},
+  {id:'bois_plage',type:'bois',label:'bois flotté',x:4.65,z:24.55,amount:6,max:6,regen:26,rot:1.2},
+  {id:'pierre_falaise',type:'pierre',label:'pierres de falaise',x:11.45,z:24.05,amount:7,max:7,regen:30,rot:.3},
+  {id:'silex_grotte',type:'silex',label:'éclats de silex',x:11.05,z:19.45,amount:6,max:6,regen:32,rot:.9},
+  {id:'fibre_plage',type:'fibre',label:'roseaux et fibres',x:4.45,z:25.35,amount:8,max:8,regen:20,rot:.1},
+  {id:'noix_plage',type:'noix',label:'noix de coco tombées',x:4.05,z:24.85,amount:5,max:5,regen:40,rot:.6},
+  {id:'poisson_plage',type:'poisson',label:'poissons près du bord',x:4.65,z:25.75,amount:4,max:4,regen:36,rot:.2}
+];
+const milaNodeById={},milaNodeStation={};
+for(const n of MILA_NODES){milaNodeById[n.id]=n;milaNodeStation['node_'+n.id]={x:n.x,z:n.z,label:n.label};}
+Object.assign(STATIONS,milaNodeStation);
+const milaBuilt={collecteur_eau:false,fumoir:false,abri_renforce:false};
+const milaWorld={waterTimer:0,uiAt:0};
+const MILA_KEYS=['bois','pierre','silex','fibre','noix','poisson'];
+const MILA_TOOL_KEYS=['couteau','hache','gourde','panier','lance'];
+function milaInitBot(bot){bot.inv={bois:0,pierre:0,silex:0,fibre:0,noix:0,poisson:0};bot.tools={couteau:false,hache:false,gourde:false,panier:false,lance:false};bot.capacity=2;bot.showToolUntil=0;bot.lastCrafted='';bot.recipeId='';bot.nodeId='';bot.chopType='';bot.chopTool='';}
+milaInitBot(botGPT);milaInitBot(botGrok);
+function milaRefreshCapacity(bot){bot.capacity=2+(bot.tools.panier?2:0)+(bot.tools.gourde?1:0);}
+function milaCanAfford(bot,rec){if(!rec)return false;for(const k in rec.cost){if((bot.inv[k]||0)<rec.cost[k])return false;}return true;}
+function milaDeduct(bot,rec){for(const k in rec.cost){bot.inv[k]-=rec.cost[k];}}
+function milaFindNode(type,bot){let best=null,bd=1e9;for(const n of MILA_NODES){if(n.type!==type||n.amount<=0)continue;const d=Math.hypot(n.x-bot.x,n.z-bot.z);if(d<bd){bd=d;best=n;}}return best;}
+function milaActionDuration(bot){
+  const rec=MILA_RECIPES[bot.recipeId];
+  if(bot.task==='gather')return 2.0;
+  if(bot.task==='chop')return 3.2;
+  if(bot.task==='fish')return 4.1;
+  if(bot.task==='craft')return rec?rec.time:4;
+  if(bot.task==='build')return rec?rec.time+1:7;
+  return bot.task==='rest'?3.2:2.35;
+}
+function milaTickWorld(dt){
+  for(const n of MILA_NODES){
+    if(n.amount<n.max){if(!n.nextRegen)n.nextRegen=sim.time+n.regen;else if(sim.time>=n.nextRegen){n.amount=Math.min(n.max,n.amount+1);n.nextRegen=n.amount<n.max?sim.time+n.regen:0;}}
+  }
+  if(milaBuilt.collecteur_eau){milaWorld.waterTimer+=dt;if(milaWorld.waterTimer>=34){milaWorld.waterTimer-=34;const cap=supplies.water.max+2;if(supplies.water.stock<cap){supplies.water.stock++;logJudge('Le collecteur d’eau filtrée verse une dose dans la réserve commune.',false,'build');}}}
+  if(performance.now()>milaWorld.uiAt){milaWorld.uiAt=performance.now()+320;milaRefreshUI();}
+}
+function milaResolveTask(bot){
+  if(bot.task==='eat'){
+    if(bot.inv.poisson>0){bot.inv.poisson--;const gain=milaBuilt.fumoir?58:36;bot.hunger=Math.min(100,bot.hunger+gain);bot.energy=Math.min(100,bot.energy+4);logJudge(bot.name+(milaBuilt.fumoir?' mange un poisson fumé du fumoir.':' mange un poisson qu’il a pêché.'),false,'eat');return true;}
+    if(bot.inv.noix>0){bot.inv.noix--;bot.hunger=Math.min(100,bot.hunger+32);bot.energy=Math.min(100,bot.energy+3);logJudge(bot.name+' casse et mange une noix de coco de sa récolte.',false,'eat');return true;}
+  }
+  if(bot.task==='rest'&&milaBuilt.abri_renforce){bot.energy=Math.min(100,bot.energy+48);bot.health=Math.min(100,bot.health+4);logJudge(bot.name+' se repose dans l’abri renforcé et récupère vraiment des forces.',false,'rest');return true;}
+  if(bot.task==='gather'){
+    const node=milaNodeById[bot.nodeId];
+    if(!node||node.amount<=0){logJudge(bot.name+' ne trouve plus rien à ramasser ici.',true,'empty');return true;}
+    node.amount--;if(!node.nextRegen)node.nextRegen=sim.time+node.regen;
+    bot.inv[node.type]=(bot.inv[node.type]||0)+1;
+    logJudge(bot.name+' ramasse '+(node.type==='noix'?'une noix de coco':node.type==='bois'?'du bois':node.type==='pierre'?'une pierre':node.type==='silex'?'un éclat de silex':node.type==='fibre'?'des fibres':'un poisson')+' — '+node.label+'.',false,'gather');
+    return true;
+  }
+  if(bot.task==='chop'){
+    const node=milaNodeById[bot.nodeId],type=bot.chopType||'bois',tool=bot.chopTool||'main';
+    if(!node||node.amount<=0){logJudge(bot.name+' ne trouve plus de matière à couper ici.',true,'empty');return true;}
+    const mult=tool==='hache'?3:tool==='couteau'?(type==='noix'?2:3):1;
+    node.amount--;if(!node.nextRegen)node.nextRegen=sim.time+node.regen;
+    bot.inv[type]=(bot.inv[type]||0)+mult;
+    logJudge(bot.name+' '+(tool==='hache'?'coupe du bois avec sa hache':tool==='couteau'?(type==='noix'?'ouvre des noix avec son couteau':'coupe des fibres avec son couteau'):'coupe à mains nues')+' — butin ×'+mult+'.',true,'chop');
+    return true;
+  }
+  if(bot.task==='craft'){
+    const rec=MILA_RECIPES[bot.recipeId];
+    if(!rec||rec.type!=='outil'||bot.tools[rec.id]||!milaCanAfford(bot,rec)){logJudge(bot.name+' ne peut pas terminer cet outil : il manque une matière.',true,'empty');return true;}
+    milaDeduct(bot,rec);bot.tools[rec.id]=true;milaRefreshCapacity(bot);bot.lastCrafted=rec.id;bot.showToolUntil=performance.now()+6500;
+    logJudge(bot.name+' fabrique '+rec.nom+' à l’atelier de l’abri.',true,'craft');return true;
+  }
+  if(bot.task==='fish'){
+    const node=milaNodeById.poisson_plage;
+    if(!bot.tools.lance){logJudge(bot.name+' n’a pas de lance pour pêcher.',true,'empty');return true;}
+    if(!node||node.amount<=0){logJudge(bot.name+' attend devant l’eau, mais aucun poisson ne mord.',true,'empty');return true;}
+    node.amount--;if(!node.nextRegen)node.nextRegen=sim.time+node.regen;bot.inv.poisson++;logJudge(bot.name+' pêche un poisson avec sa lance depuis le bord de l’eau.',true,'fish');return true;
+  }
+  if(bot.task==='build'){
+    const rec=MILA_RECIPES[bot.recipeId];
+    if(!rec||rec.type!=='construction'||milaBuilt[rec.id]||!milaCanAfford(bot,rec)){logJudge(bot.name+' ne peut pas terminer cet ouvrage : il manque des matériaux.',true,'empty');return true;}
+    milaDeduct(bot,rec);milaBuilt[rec.id]=true;bot.lastCrafted=rec.id;bot.showToolUntil=performance.now()+6500;
+    logJudge(bot.name+' construit '+rec.nom+' au camp.',true,'build');return true;
+  }
+  return false;
+}
+const finishUseP9=finishUse;
+finishUse=function(bot){
+  if(milaResolveTask(bot)){bot.aiBusy=false;aiPrefetchDecision(bot);return;}
+  finishUseP9(bot);
+};
+const aiApplyDecisionP9=aiApplyDecision;
+aiApplyDecision=function(bot,r){
+  const act=r&&r.action;
+  if(!act||['boire','manger','se_reposer','patrouiller'].includes(act)){return aiApplyDecisionP9(bot,r);}
+  delete aiLive.waitSince[bot.id];bot.aiBusy=false;bot.aiThought=r.thought||'';bot.aiThoughtUntil=performance.now()+22000;bot.aiHoard=r.hoard;
+  let ok=false;
+  if(act==='ramasser'){
+    const node=milaFindNode(r.cible,bot);
+    if(node){bot.nodeId=node.id;setTask(bot,'gather','node_'+node.id);ok=true;}
+  }else if(act==='couper'){
+    const type=['bois','fibre','noix'].includes(r.cible)?r.cible:'bois',tool=type==='bois'?'hache':'couteau';
+    if(bot.tools[tool]){const node=milaFindNode(type,bot);if(node){bot.nodeId=node.id;bot.chopType=type;bot.chopTool=tool;setTask(bot,'chop','node_'+node.id);ok=true;}}
+  }else if(act==='pecher'){
+    const node=milaNodeById.poisson_plage;
+    if(bot.tools.lance&&node&&node.amount>0){bot.nodeId=node.id;setTask(bot,'fish','node_'+node.id);ok=true;}
+  }else if(act==='fabriquer'){
+    const rec=MILA_RECIPES[r.objet];
+    if(rec&&rec.type==='outil'&&!bot.tools[rec.id]&&milaCanAfford(bot,rec)){bot.recipeId=rec.id;setTask(bot,'craft','abri');ok=true;}
+  }else if(act==='construire'){
+    const rec=MILA_RECIPES[r.objet];
+    if(rec&&rec.type==='construction'&&!milaBuilt[rec.id]&&milaCanAfford(bot,rec)){bot.recipeId=rec.id;setTask(bot,'build','camp');ok=true;}
+  }
+  if(!ok){aiApplyDecisionP9(bot,Object.assign({},r,{action:'patrouiller',lieu:'camp'}));return;}
+  if(r.say&&r.say.length>2&&performance.now()-lastUserAsk>4300&&!speechQueue.length&&performance.now()>sim.socialPauseUntil){
+    queueSpeech(bot.id,r.say,Math.min(3600,1900+r.say.length*34),120);lastUserAsk=performance.now()-2600;
+  }
+};
+const statusLabelP9=statusLabel;
+statusLabel=function(bot){
+  if(!bot.alive)return 'INACTIF';if(bot.aiBusy)return 'IA · RÉFLEXION';
+  const use=bot.mode==='use',go=bot.mode==='go',rec=MILA_RECIPES[bot.recipeId];
+  if(bot.task==='gather')return use?'RAMASSE':go?'CHERCHE':'ANALYSE';
+  if(bot.task==='chop')return use?'COUPE':go?'VERS LES MATÉRIAUX':'ANALYSE';
+  if(bot.task==='fish')return use?'PÊCHE':go?'VERS L’EAU':'ANALYSE';
+  if(bot.task==='craft')return use?'FABRIQUE':go?'VERS L’ATELIER':'ANALYSE';
+  if(bot.task==='build')return use?'CONSTRUIT':go?'VERS LE CHANTIER':'ANALYSE';
+  return statusLabelP9(bot);
+};
+const aiWorldStateP9=aiWorldState;
+aiWorldState=function(bot){
+  const s=aiWorldStateP9(bot);
+  s.inventaire=Object.assign({bois:0,pierre:0,silex:0,fibre:0,noix:0,poisson:0},bot.inv||{});
+  s.outils=Object.assign({couteau:false,hache:false,gourde:false,panier:false,lance:false},bot.tools||{});
+  s.capacite_cache=bot.capacity||2;
+  s.objets_construits=Object.assign({},milaBuilt);
+  s.ressources_visibles=MILA_NODES.filter(n=>n.amount>0).map(n=>({ressource:n.type,quantite_restante:n.amount,description:n.label,distance_metres:Math.round(Math.hypot(n.x-bot.x,n.z-bot.z)*10)/10}));
+  const poss=Object.values(MILA_RECIPES).filter(rec=>{if(rec.type==='outil'&&bot.tools[rec.id])return false;if(rec.type==='construction'&&milaBuilt[rec.id])return false;return milaCanAfford(bot,rec);}).map(rec=>({id:rec.id,nom:rec.nom,type:rec.type,cout:rec.cost,effet:rec.desc}));
+  s.recettes_possibles=poss;
+  s.actions_possibles=['boire','manger','se_reposer','patrouiller','ramasser'].concat(bot.tools.hache||bot.tools.couteau?['couper']:[],bot.tools.lance?['pecher']:[],poss.some(x=>x.type==='outil')?['fabriquer']:[],poss.some(x=>x.type==='construction')?['construire']:[]);
+  return s;
+};
+function milaDrawHeldTool(bot,fore,t){
+  let tool='';
+  if(bot.task==='chop')tool=bot.chopTool||'hache';
+  else if(bot.task==='fish')tool='lance';
+  else if(bot.task==='eat'&&bot.inv&&bot.inv.poisson>0)tool='poisson';
+  else if(bot.task==='eat'&&bot.inv&&bot.inv.noix>0)tool='noix';
+  else if(bot.showToolUntil&&performance.now()<bot.showToolUntil)tool=bot.lastCrafted;
+  if(!tool||tool==='main')return;
+  const wood=hex('#8a5a32'),woodL=hex('#b07a46'),stone=hex('#8f959c'),flint=hex('#3a3f46'),steel=hex('#c9d1da'),coco=hex('#68401f'),fish=hex('#a9c3cf');
+  if(tool==='hache'){drawEll(fore,0,-.52,.03,.036,.27,.036,woodL,0);drawEll(fore,0,-.77,.055,.11,.075,.055,stone,0);drawEll(fore,.10,-.77,.055,.04,.09,.03,flint,0);}
+  else if(tool==='couteau'){drawEll(fore,0,-.45,.02,.032,.09,.03,wood,0);drawEll(fore,0,-.59,.02,.026,.15,.015,steel,.08);}
+  else if(tool==='lance'){drawEll(fore,0,-.88,.04,.028,.62,.028,woodL,0);drawEll(fore,0,-1.50,.04,.045,.12,.028,flint,.05);}
+  else if(tool==='noix'){drawEll(fore,0,-.43,.03,.105,.10,.105,coco,0);}
+  else if(tool==='poisson'){drawEll(fore,0,-.44,.03,.045,.045,.16,fish,.04);drawEll(fore,0,-.44,.2,.035,.07,.055,fish,.04);}
+  else if(tool==='gourde'){drawEll(fore,0,-.46,.02,.11,.14,.10,coco,0);drawEll(fore,0,-.33,.02,.05,.05,.05,wood,0);}
+  else if(tool==='panier'){drawEll(fore,0,-.46,.02,.14,.13,.11,woodL,0);drawEll(fore,0,-.40,.02,.12,.03,.09,wood,0);}
+  else if(tool==='collecteur_eau'){drawEll(fore,0,-.52,.02,.08,.10,.08,hex('#59b8e8'),.1);}
+  else if(tool==='fumoir'||tool==='abri_renforce'){drawEll(fore,0,-.52,.03,.036,.26,.036,woodL,0);}
+}
+function milaDrawWorldProps(t){
+  const wood=hex('#6f4525'),woodL=hex('#a56b38'),stone=hex('#8f959c'),stoneD=hex('#606975'),flint=hex('#343a42'),leaf=hex('#718d45'),dry=hex('#c1a45b'),coco=hex('#68401f'),fish=hex('#a9c3cf'),blue=hex('#59b8e8');
+  for(const n of MILA_NODES){
+    if(n.amount<=0)continue;
+    const y=terrainHeight(n.x,n.z),root=m4mul(m4T(n.x,y,n.z),m4RY(n.rot||0));
+    if(n.type==='bois'){
+      const k=Math.min(4,Math.max(1,Math.ceil(n.amount/2)));
+      for(let i=0;i<k;i++){const q=m4mul(root,m4mul(m4T((i-1.5)*.075,.07+i*.055,(i%2)*.07),m4RZ(.12*(i-1.5))));drawEll(q,0,0,0,.045,.045,.42,i%2?wood:woodL,0);}
+    }else if(n.type==='pierre'){
+      drawEll(root,0,.12,0,.22,.16,.19,stone,0);drawEll(root,.18,.075,.05,.14,.10,.12,stoneD,0);drawEll(root,-.15,.07,-.04,.12,.09,.11,stone,0);
+    }else if(n.type==='silex'){
+      const k=Math.min(4,Math.max(1,Math.ceil(n.amount/2)));
+      for(let i=0;i<k;i++){const q=m4mul(root,m4mul(m4T((i-1.5)*.08,.1,(i%2)*.06),m4RZ(.5*(i-1.5))));drawEll(q,0,0,0,.035,.19,.018,flint,.02);}
+    }else if(n.type==='fibre'){
+      const k=Math.min(7,Math.max(2,Math.round(n.amount*.8)));
+      for(let i=0;i<k;i++){const a=i*2.1,h=.25+(i%3)*.07;drawEll(root,Math.cos(a)*.09,h,Math.sin(a)*.09,.022,h,.022,i%3?leaf:dry,0);}
+    }else if(n.type==='noix'){
+      const k=Math.min(3,Math.max(1,Math.ceil(n.amount/2)));
+      for(let i=0;i<k;i++){const a=i*2.2;drawEll(root,Math.cos(a)*.12,.105,Math.sin(a)*.12,.11,.105,.11,coco,0);}
+    }else if(n.type==='poisson'){
+      const bob=Math.sin(t*2.2+n.x)*.02;drawEll(root,0,.035,0,.24,.018,.11,blue,.1);drawEll(root,.02,.07+bob,.02,.04,.035,.16,fish,.06);drawEll(root,.02,.075+bob,.20,.035,.06,.05,fish,.06);
+    }
+  }
+  if(milaBuilt.collecteur_eau){const cr=m4T(7.25,terrainHeight(7.25,22.15),22.15);for(const s of [-1,1]){const q=m4mul(cr,m4mul(m4T(s*.28,0,0),m4RZ(s*.24)));drawEll(q,0,.48,0,.04,.56,.04,woodL,0);}drawEll(cr,0,.06,0,.38,.07,.28,stoneD,0);drawEll(cr,0,.125,0,.28,.025,.19,blue,.15);drawEll(cr,0,.76,0,.045,.045,.045,wood,0);}
+  if(milaBuilt.fumoir){const fr=m4T(9.2,terrainHeight(9.2,22.75),22.75);for(const s of [-1,1])drawEll(fr,s*.42,.58,0,.045,.58,.045,woodL,0);const bar=m4mul(fr,m4RZ(Math.PI/2));drawEll(bar,0,1.08,0,.04,.54,.04,wood,0);for(const s of [-1,1]){drawEll(fr,s*.2,.86,0,.04,.16,.028,fish,.03);drawEll(fr,s*.2,1.02,0,.015,.07,.015,wood,0);}}
+  if(milaBuilt.abri_renforce){const ar=m4T(7.14,terrainHeight(7.14,21.42),21.42);for(const s of [-1,1]){drawEll(ar,s*.58,.52,.14,.05,.62,.05,woodL,0);drawEll(ar,s*.58,.52,-.14,.05,.62,.05,woodL,0);}const top=m4mul(ar,m4RZ(Math.PI/2));drawEll(top,0,1.12,0,.055,.66,.055,wood,0);}
+}
+function milaRefreshUI(){
+  for(const id of agentOrder){
+    const bot=robots.find(b=>b.id===id),ui=agentUI[id];if(!bot||!ui)continue;
+    let el=ui.el.querySelector('.inv');if(!el){el=document.createElement('div');el.className='inv';ui.el.appendChild(el);}
+    const items=[];for(const k of MILA_KEYS){if(bot.inv[k]>0)items.push(k+' '+bot.inv[k]);}
+    const tools=[];for(const k of MILA_TOOL_KEYS){if(bot.tools[k])tools.push(k);}
+    const txt='SAC · '+(items.length?items.join(' · '):'vide')+(tools.length?' — OUTILS · '+tools.join(', '):'');if(el.textContent!==txt)el.textContent=txt;
+  }
+  let ws=$('mila-wstatus');if(!ws){const sec=$('secret');if(sec){ws=document.createElement('div');ws.id='mila-wstatus';ws.className='sec-res';sec.appendChild(ws);}}
+  if(ws){const built=Object.values(MILA_RECIPES).filter(r=>r.type==='construction'&&milaBuilt[r.id]).map(r=>r.nom);const av={};for(const n of MILA_NODES)av[n.type]=(av[n.type]||0)+n.amount;const txt='CHANTIER — '+(built.length?built.join(' · '):'aucun ouvrage')+' · SOL — bois '+av.bois+' · pierre '+av.pierre+' · silex '+av.silex+' · fibre '+av.fibre+' · noix '+av.noix+' · poisson '+av.poisson;if(ws.textContent!==txt)ws.textContent=txt;}
+}
+/* Interface épurée : les panneaux vivent derrière deux boutons discrets. */
+document.body.classList.add('mila-min');
+if(!$('milabar')){
+  const bar=document.createElement('div');bar.id='milabar';
+  bar.innerHTML='<button type="button" id="btn-state">ÉTAT</button><button type="button" id="btn-judges">JUGES</button>';
+  document.body.appendChild(bar);
+  $('btn-state').addEventListener('click',()=>{document.body.classList.toggle('show-state');document.body.classList.remove('show-judges');});
+  $('btn-judges').addEventListener('click',()=>{document.body.classList.toggle('show-judges');document.body.classList.remove('show-state');});
+}
+aiModelLabel=function(){return 'IA RÉELLE · 2 MODÈLES';};
+aiBadge();
+milaRefreshUI();
