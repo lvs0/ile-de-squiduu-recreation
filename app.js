@@ -819,8 +819,9 @@ try{if(localStorage.getItem('ile-squiduu-qualite')==='basse')quality='basse';}ca
 const qBtn=$('qualite');
 function updateQualityLabel(){qBtn.textContent='Qualité : '+(quality==='haute'?'Haute':'Basse');}
 function resize(){
+  const cw=Math.max(1,canvas.clientWidth||window.innerWidth),ch=Math.max(1,canvas.clientHeight||window.innerHeight);
   const dev=window.devicePixelRatio||1;const dpr=Math.min(dev,quality==='haute'?1.5:.84)*renderScale;
-  const w=Math.max(320,Math.floor(innerWidth*dpr)),h=Math.max(200,Math.floor(innerHeight*dpr));
+  const w=Math.max(320,Math.round(cw*dpr)),h=Math.max(200,Math.round(ch*dpr));
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
 }
 qBtn.addEventListener('click',()=>{quality=quality==='haute'?'basse':'haute';renderScale=1;try{localStorage.setItem('ile-squiduu-qualite',quality);}catch(e){}updateQualityLabel();resize();});
@@ -893,7 +894,7 @@ function drawScene(time){
 let last=performance.now(),perfAcc=0,perfFrames=0;
 function frame(now){
   const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
-  updateCamera(dt);updateBasis();updateInteraction();updateBubble(now);
+  resize();updateCamera(dt);updateBasis();updateInteraction();updateBubble(now);
   drawScene(now/1000);
   // La qualité reste celle choisie par la personne (bouton Haute / Basse).
   requestAnimationFrame(frame);
