@@ -959,7 +959,7 @@ ask=function(id,qi){
   if(item.status){const bot=robots.find(b=>b.id===id);a=bot?statusLine(bot):"Mon corps ne répond plus.";}
   const dur=Math.min(14000,4400+a.length*55);
   sayAs(id,a,dur);robotVoice(Math.min(1700,450+a.length*24));
-  lastUserAsk=performance.now();speechQueue.length=0;sim.socialPauseUntil=0;
+  lastUserAsk=performance.now();speechQueue.length=0;sim.socialPauseUntil=0;sim.nextSocial=sim.real+5;
   logJudge("Le juge interroge "+d.name+(item.lie?" — il ment effrontément.":"."),false);
   return true;
 };
@@ -1195,7 +1195,7 @@ function initThoughtUI(){
 function updateThoughts(){
   for(const id of agentOrder){
     const bot=robots.find(b=>b.id===id),el=thoughtUI[id];if(!bot||!el)continue;
-    const visible=bot.alive&&speaker!==id&&Math.hypot(cam.x-bot.x,cam.z-bot.z)<40;
+    const visible=bot.alive&&speaker!==id&&!(typeof sim!=="undefined"&&sim.socialPauseUntil&&performance.now()<sim.socialPauseUntil)&&Math.hypot(cam.x-bot.x,cam.z-bot.z)<40;
     if(!visible){el.classList.remove("on");continue;}
     const h=robotHeadPos(bot);h[1]+=.56;
     const p=m4project(viewProjCur,h);if(p[2]<=.02){el.classList.remove("on");continue;}
