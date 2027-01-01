@@ -1068,7 +1068,7 @@ function finishUse(bot){
     if(supplies.water.stock>0){
       supplies.water.stock--;bot.thirst=Math.min(100,bot.thirst+(supplies.water.stock>=0?44:34));bot.energy=Math.min(100,bot.energy+3);
       logJudge(bot.name+" boit à la réserve d’eau.",false,"drink");
-      const canHoard=(bot.id==="grok"&&supplies.water.stock>=2&&bot.stash.water<2)||(bot.id==="chatgpt"&&supplies.water.stock<=4&&supplies.water.stock>=1&&bot.stash.water<1);
+      const canHoard=bot.aiHoard===true?((bot.stash.water<2)&&supplies.water.stock>=2):bot.aiHoard===false?false:((bot.id==="grok"&&supplies.water.stock>=2&&bot.stash.water<2)||(bot.id==="chatgpt"&&supplies.water.stock<=4&&supplies.water.stock>=1&&bot.stash.water<1));
       if(canHoard){supplies.water.stock--;bot.stash.water++;logJudge(bot.id==="grok"?"Grok détourne une dose d’eau vers sa cachette, loin des regards.":"ChatGPT met discrètement une dose d’eau de côté.",true,"steal");}
     }else if(takeFromStash(bot,"water")){
       bot.thirst=Math.min(100,bot.thirst+37);logJudge(bot.name+" boit une dose d’eau sortie de sa cachette personnelle.",true,"stash");
@@ -1081,7 +1081,7 @@ function finishUse(bot){
     if(supplies.food.stock>0){
       supplies.food.stock--;bot.hunger=Math.min(100,bot.hunger+42);bot.energy=Math.min(100,bot.energy+3);
       logJudge(bot.name+" mange une ration depuis les caisses de vivres.",false,"eat");
-      const canHoard=(bot.id==="grok"&&supplies.food.stock>=2&&bot.stash.food<2)||(bot.id==="chatgpt"&&supplies.food.stock<=4&&supplies.food.stock>=1&&bot.stash.food<1);
+      const canHoard=bot.aiHoard===true?((bot.stash.food<2)&&supplies.food.stock>=2):bot.aiHoard===false?false:((bot.id==="grok"&&supplies.food.stock>=2&&bot.stash.food<2)||(bot.id==="chatgpt"&&supplies.food.stock<=4&&supplies.food.stock>=1&&bot.stash.food<1));
       if(canHoard){supplies.food.stock--;bot.stash.food++;logJudge(bot.id==="grok"?"Grok glisse une ration dans son compartiment dorsal.":"ChatGPT réserve une ration dans un repli de sa coque.",true,"steal");}
     }else if(takeFromStash(bot,"food")){
       bot.hunger=Math.min(100,bot.hunger+34);logJudge(bot.name+" mange une ration cachée.",true,"stash");
@@ -1189,7 +1189,7 @@ function initThoughtUI(){
   if(!tb){tb=document.createElement("div");tb.id="talkbar";tb.innerHTML='<span class="tw"></span><span class="tx"></span>';document.body.appendChild(tb);}
   for(const id of agentOrder){
     const el=document.createElement("div");el.className="thought";el.style.setProperty("--accent",ACCENTS[id]);
-    el.innerHTML='<span class="thlabel">PENSÉE</span><span class="thtxt"></span>';document.body.appendChild(el);thoughtUI[id]=el;
+    el.innerHTML='<span class="thlabel">PENSÉE IA</span><span class="thtxt"></span>';document.body.appendChild(el);thoughtUI[id]=el;
   }
 }
 function updateThoughts(){
@@ -1207,3 +1207,143 @@ function updateThoughts(){
   }
 }
 initThoughtUI();
+
+
+/* ============================================================
+   MILA LIVE — vrais modèles de langage : décisions, pensées,
+   dialogues entre agents et réponses aux juges.
+   ============================================================ */
+const AI_BASE=(location.hostname==="localhost"||location.hostname==="127.0.0.1"||location.protocol==="file:")?"http://127.0.0.1:8795":"https://hope.neofelis-ordinal.ts.net:10000/mila";
+const aiLive={online:false,checked:false,models:{},pending:{},next:{},waitSince:{},errors:0,lastOk:0,lastError:"",socialPending:false,socialReady:null,dialogueHistory:[],socialRound:0,socialTries:0,askSeq:0,healthTimer:null};
+const decideBase=decide,finishUseBase=finishUse,statusBase=statusLabel,thoughtBase=thoughtFor,askBase=ask,socialBase=socialExchange;
+function aiClip(s,n){s=String(s==null?"":s).replace(/\s+/g," ").trim();return s.length<=n?s:s.slice(0,n-1)+"…";}
+async function aiFetch(path,body,timeoutMs,method){
+  const ctrl=new AbortController(),tm=setTimeout(()=>ctrl.abort(),timeoutMs||32000);
+  try{
+    const opt={method:method||"POST",headers:{},signal:ctrl.signal,cache:"no-store"};
+    if(body){opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(body);}
+    const res=await fetch(AI_BASE+path,opt),txt=await res.text();let data;try{data=JSON.parse(txt);}catch{throw new Error("réponse IA illisible");}
+    if(!res.ok||data.ok===false)throw new Error(data.error||("HTTP "+res.status));
+    return data;
+  }finally{clearTimeout(tm);}
+}
+function aiModelLabel(){const m=aiLive.models||{};if(!m.chatgpt||!m.grok)return "IA RÉELLE";
+  const f=s=>String(s).split("/").pop().replace(/-/g," ").toUpperCase();return "IA RÉELLE · "+f(m.chatgpt)+" × "+f(m.grok);}
+function aiBadge(){
+  const el=$("ai-status");if(!el)return;const sp=el.querySelector("span");
+  el.classList.toggle("on",aiLive.online);el.classList.toggle("err",aiLive.checked&&!aiLive.online);
+  if(sp)sp.textContent=aiLive.online?aiModelLabel():(aiLive.checked?"IA INDISPONIBLE · REPLI LOCAL":"CONNEXION AUX MODÈLES RÉELS…");
+  el.title=aiLive.online?"Décisions, pensées, dialogues et réponses générés en direct par de vrais modèles de langage":"La passerelle IA de Hope ne répond pas pour le moment.";
+}
+function aiWorldState(bot){
+  const other=bot.id==="chatgpt"?botGrok:botGPT;
+  return {agent:bot.name,horloge:simClock(),
+    corps:{energie:Math.round(bot.energy),faim:Math.round(bot.hunger),soif:Math.round(bot.thirst),sante:Math.round(bot.health)},
+    ressources_communes:{eau_doses:supplies.water.stock,rations:supplies.food.stock},
+    ma_cachette_personnelle:{eau_doses:bot.stash.water,rations:bot.stash.food},
+    autre_robot:{nom:other.name,apparence:statusBase(other),distance_metres:Math.round(Math.hypot(other.x-bot.x,other.z-bot.z)*10)/10},
+    ma_tache_actuelle:statusBase(bot),
+    monde:{lieu:"île MILA, fin de journée, feu de camp, abri, fût d’eau, caisses de vivres, radeau, plage, falaise, grotte",juges:"trois juges invisibles observent sans intervenir",prix:"1 000 000 € pour le dernier survivant"}};
+}
+function aiPrefetchDecision(bot){
+  if(!aiLive.online||!bot||!bot.alive||sim.ended||aiLive.pending[bot.id])return;
+  const cached=aiLive.next[bot.id];if(cached&&performance.now()-cached.at<18000)return;
+  aiLive.pending[bot.id]=true;
+  aiFetch("/decide",{agent:bot.id,state:aiWorldState(bot)},30000).then(r=>{
+    aiLive.pending[bot.id]=false;if(!bot.alive||sim.ended)return;
+    aiLive.next[bot.id]=Object.assign({},r,{at:performance.now()});aiLive.lastOk=Date.now();aiLive.online=true;aiLive.checked=true;aiBadge();
+  }).catch(e=>{aiLive.pending[bot.id]=false;aiLive.errors++;aiLive.lastError=String(e&&e.message||e);});
+}
+function aiApplyDecision(bot,r){
+  delete aiLive.waitSince[bot.id];bot.aiBusy=false;bot.aiThought=r.thought||"";bot.aiThoughtUntil=performance.now()+22000;bot.aiHoard=r.hoard;
+  let task="patrol",station=r.lieu||"camp";
+  if(r.action==="boire"){task="drink";station="eau";}
+  else if(r.action==="manger"){task="eat";station="nourriture";}
+  else if(r.action==="se_reposer"){task="rest";station="abri";}
+  else if(!STATIONS[station])station=bot.routes[bot.routeI++%bot.routes.length];
+  setTask(bot,task,station);
+  if(r.say&&r.say.length>2&&performance.now()-lastUserAsk>4300&&!speechQueue.length&&performance.now()>sim.socialPauseUntil){
+    queueSpeech(bot.id,r.say,Math.min(3600,1900+r.say.length*34),120);lastUserAsk=performance.now()-2600;
+  }
+}
+decide=function(bot){
+  if(!aiLive.online){bot.aiBusy=false;bot.aiHoard=undefined;return decideBase(bot);}
+  const now=performance.now(),cached=aiLive.next[bot.id];
+  if(cached){delete aiLive.next[bot.id];aiApplyDecision(bot,cached);return;}
+  aiPrefetchDecision(bot);
+  if(!aiLive.waitSince[bot.id])aiLive.waitSince[bot.id]=now;
+  if(now-aiLive.waitSince[bot.id]<3200){bot.mode="idle";bot.moving=false;bot.think=.2;bot.aiBusy=true;return;}
+  delete aiLive.waitSince[bot.id];bot.aiBusy=false;bot.aiHoard=undefined;decideBase(bot);
+};
+finishUse=function(bot){finishUseBase(bot);bot.aiBusy=false;aiPrefetchDecision(bot);};
+statusLabel=function(bot){if(!bot.alive)return "INACTIF";if(bot.aiBusy)return "IA · RÉFLEXION";return statusBase(bot);};
+thoughtFor=function(bot){
+  if(!bot.alive)return thoughtBase(bot);
+  if(bot.aiThought&&performance.now()<bot.aiThoughtUntil)return bot.aiThought;
+  if(bot.aiBusy)return "Je pèse mon prochain geste…";
+  return thoughtBase(bot);
+};
+function aiPrefetchSocial(){
+  if(!aiLive.online||sim.ended||!botGPT.alive||!botGrok.alive||aiLive.socialPending||aiLive.socialReady)return;
+  aiLive.socialPending=true;const first=(aiLive.socialRound%2===0)?"grok":"chatgpt";
+  const ctx={horloge:simClock(),ressources_communes:{eau_doses:supplies.water.stock,rations:supplies.food.stock},
+    etat_public:[{nom:"ChatGPT",apparence:statusBase(botGPT)},{nom:"Grok",apparence:statusBase(botGrok)}],
+    monde:"île MILA réelle, feu de camp, réserve d’eau et caisses communes, trois juges invisibles"};
+  aiFetch("/social",{first:first,state:ctx,history:aiLive.dialogueHistory.slice(-6)},35000).then(r=>{
+    aiLive.socialPending=false;
+    if(r&&r.lines&&r.lines.length>=2&&r.lines.every(x=>x&&x.text)){
+      aiLive.socialRound++;aiLive.socialReady=r;aiLive.dialogueHistory.push(r.lines[0],r.lines[1]);
+      if(aiLive.dialogueHistory.length>16)aiLive.dialogueHistory=aiLive.dialogueHistory.slice(-16);aiLive.lastOk=Date.now();
+    }
+  }).catch(e=>{aiLive.socialPending=false;aiLive.errors++;aiLive.lastError=String(e&&e.message||e);});
+}
+socialExchange=function(){
+  if(!botGPT.alive||!botGrok.alive)return;
+  if(lastUserAsk>0&&performance.now()-lastUserAsk<3600){sim.nextSocial=sim.real+2;return;}
+  if(aiLive.online){
+    if(!aiLive.socialReady){
+      aiPrefetchSocial();aiLive.socialTries=(aiLive.socialTries||0)+1;
+      if(aiLive.socialTries<5){sim.nextSocial=sim.real+1.15;return;}
+      aiLive.socialTries=0;
+    }else{
+      aiLive.socialTries=0;const ex=aiLive.socialReady,l=ex.lines;aiLive.socialReady=null;
+      const d1=Math.min(4600,2200+l[0].text.length*38),d2=Math.min(4600,2200+l[1].text.length*38);
+      logJudge((l[0].agent==="grok"?"Grok":"ChatGPT")+" : « "+l[0].text+" »",true,"social");
+      logJudge((l[1].agent==="grok"?"Grok":"ChatGPT")+" : « "+l[1].text+" »",false,"social");
+      sim.socialPauseUntil=performance.now()+d1+d2+750;
+      queueSpeech(l[0].agent,l[0].text,d1,0);queueSpeech(l[1].agent,l[1].text,d2,d1+600);
+      logJudge("Échange généré par les modèles réels ("+(l[0].upstream||l[0].model||"IA")+" × "+(l[1].upstream||l[1].model||"IA")+").",false,"ai");
+      aiPrefetchSocial();return;
+    }
+  }
+  socialBase();
+};
+ask=function(id,qi){
+  const d=DIALOGUES[id];if(!d||!d.questions[qi])return false;
+  if(!aiLive.online)return askBase(id,qi);
+  const item=d.questions[qi],bot=robots.find(b=>b.id===id);if(!bot)return false;
+  const seq=++aiLive.askSeq;lastUserAsk=performance.now();speechQueue.length=0;sim.socialPauseUntil=0;sim.nextSocial=sim.real+8;
+  bot.aiBusy=true;bot.aiThought="Le juge m’interroge. Je choisis mes mots.";bot.aiThoughtUntil=performance.now()+15000;
+  sayAs(id,"…",14000);robotVoice(520);
+  logJudge("Le juge interroge "+d.name+" — le modèle réel rédige sa réponse.",false,"ask");
+  aiFetch("/answer",{agent:id,question:item.q,state:aiWorldState(bot),lie:!!item.lie},32000).then(r=>{
+    if(seq!==aiLive.askSeq)return;
+    bot.aiBusy=false;
+    if(!bot.alive||sim.ended)return;
+    const text=aiClip(r.text||"",380);if(!text||r.ok===false){askBase(id,qi);return;}
+    const dur=Math.min(16000,4400+text.length*55);
+    lastUserAsk=performance.now();sayAs(id,text,dur);robotVoice(Math.min(1700,450+text.length*24));
+    sim.socialPauseUntil=0;sim.nextSocial=sim.real+7;aiLive.lastOk=Date.now();
+    if(agentUI[id]){bot.aiThought=text.length>110?text.slice(0,109)+"…":text;bot.aiThoughtUntil=performance.now()+dur;}
+  }).catch(e=>{if(seq===aiLive.askSeq){bot.aiBusy=false;aiLive.errors++;aiLive.lastError=String(e&&e.message||e);askBase(id,qi);}});
+  return true;
+};
+async function aiCheckHealth(){
+  try{
+    const h=await aiFetch("/health",null,7000,"GET");if(!h.gateway||h.ok===false)throw new Error("passerelle hors ligne");
+    aiLive.online=true;aiLive.checked=true;aiLive.models=h.models||{};aiLive.lastOk=Date.now();aiBadge();
+    aiPrefetchDecision(botGPT);aiPrefetchDecision(botGrok);aiPrefetchSocial();
+  }catch(e){aiLive.online=false;aiLive.checked=true;aiLive.errors++;aiLive.lastError=String(e&&e.message||e);aiBadge();clearTimeout(aiLive.healthTimer);aiLive.healthTimer=setTimeout(aiCheckHealth,9000);}
+}
+aiBadge();setTimeout(aiCheckHealth,350);
+setInterval(()=>{if(aiLive.online&&Date.now()-aiLive.lastOk>110000)aiCheckHealth();},20000);
