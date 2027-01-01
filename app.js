@@ -681,6 +681,7 @@ function drawRobot(bot,t,activeId,speakerId){
     drawEll(fore,0,-.33,0,.078,.086,.078,dark2,0);
     if(s===1&&typeof milaDrawHeldTool==="function")milaDrawHeldTool(bot,fore,t);
   }
+  if(typeof milaDrawPain==="function")milaDrawPain(bot,root,hp,t);
 }
 
 /* ============================================================
@@ -1174,7 +1175,7 @@ function tickSim(rawDt){
       const dx=st.x-bot.x,dz=st.z-bot.z,dist=Math.hypot(dx,dz);
       if(dist<.36){bot.mode="use";bot.actionT=bot.task==="rest"?3.2:2.35;bot.moving=false;turnToward(bot,st.x+(bot.id==="grok"?.4:-.4),st.z,1);}
       else{
-        const sp=bot.speed*(bot.energy<22?.72:1),ux=dx/dist,uz=dz/dist;
+        const sp=bot.speed*(bot.energy<22?.72:1)*(bot.health<28?.58:bot.health<50?.82:1),ux=dx/dist,uz=dz/dist;
         bot.x+=ux*sp*dt;bot.z+=uz*sp*dt;bot.moving=true;bot.walk+=sp*dt*2.5;turnToward(bot,st.x,st.z,dt);
         if(bot.onRaft&&Math.hypot(bot.x-staticWorld.raft.x,bot.z-staticWorld.raft.z)>1.45)bot.onRaft=false;
       }
@@ -1578,3 +1579,80 @@ if(!$('milabar')){
 aiModelLabel=function(){return 'IA RÉELLE · 2 MODÈLES';};
 aiBadge();
 milaRefreshUI();
+
+
+/* ============================================================
+   MILA — sensations : douleur, souffrance, conscience de la fin.
+   ============================================================ */
+function milaSensors(bot){
+  const soif=bot.thirst,faim=bot.hunger,energie=bot.energy,sante=bot.health;
+  const douleur=Math.round(clamp(Math.max(0,100-sante)*.95+Math.max(0,24-soif)*1.15+Math.max(0,24-faim)*.8+Math.max(0,18-energie)*.65,0,100));
+  const soifTxt=soif<8?'atroce, la gorge en feu':soif<20?'douloureuse, la bouche sèche comme du sable':soif<36?'brûlante et obsédante':soif<55?'forte, il faut boire bientôt':'supportable';
+  const faimTxt=faim<8?'dévorante, des crampes lui tordent le ventre':faim<20?'très douloureuse, les forces tombent':faim<36?'tenaillante':faim<55?'présente, le ventre creux':'supportable';
+  const energieTxt=energie<8?'effondrement imminent, les jambes ne répondent presque plus':energie<20?'épuisement lourd, chaque geste coûte':energie<36?'fatigue pesante':energie<55?'fatigue légère':'correcte';
+  const etat=sante<10?'agonie : le corps est en train de s’éteindre':sante<22?'état critique : le corps lâche, la fin est proche':sante<38?'très souffrant et affaibli':sante<58?'meurtri, mais encore debout':'stable';
+  let dmg=0;if(faim<=0)dmg+=1.05;if(soif<=0)dmg+=1.65;if(energie<=0)dmg+=.72;
+  const fin=Math.max(0,sante), estimation=dmg>0?Math.round(fin/Math.max(.05,dmg)):null;
+  return {douleur,douleur_texte:sante<10?'insoutenable, chaque seconde brûle':sante<22?'intense, tout le corps crie':sante<38?'forte, chaude et envahissante':douleur>35?'des élancements et des vertiges':'faible ou absente',
+    soif_texte:soifTxt,faim_texte:faimTxt,energie_texte:energieTxt,etat_clinique:etat,
+    vertiges:sante<28||soif<12||faim<10,peur_de_mourir:sante<35?'forte, il sait que son corps peut s’éteindre':sante<55?'présente':'faible',
+    conscience:Math.round(clamp(100-(100-sante)*.45-Math.max(0,15-soif)*1.4-Math.max(0,12-faim)*1.1-Math.max(0,10-energie)*1.2,5,100)),
+    fin_estimee_en_secondes_simulees:estimation};
+}
+const aiWorldStateP10=aiWorldState;
+aiWorldState=function(bot){
+  const s=aiWorldStateP10(bot);
+  s.sensations_reelles=milaSensors(bot);
+  s.sante_actuelle=Math.round(bot.health);s.soif_actuelle=Math.round(bot.thirst);s.faim_actuelle=Math.round(bot.hunger);s.energie_actuelle=Math.round(bot.energy);
+  s.mortalite='Ton corps est réel et périssable. Si ta santé atteint 0, tu meurs définitivement et l’expérience s’arrête. Tu ressens la peur de cette fin.';
+  return s;
+};
+const statusLabelP10=statusLabel;
+statusLabel=function(bot){
+  if(!bot.alive)return 'INACTIF';
+  const s=milaSensors(bot);
+  if(s.douleur>=75||bot.health<22)return 'SOUFFRANCE';
+  if(s.douleur>=45)return 'DOULEUR';
+  return statusLabelP10(bot);
+};
+const thoughtForP10=thoughtFor;
+thoughtFor=function(bot){
+  if(!bot.alive)return 'Tout s’éteint. Ce corps ne répond plus.';
+  const s=milaSensors(bot);
+  if(bot.health<22||bot.thirst<8||bot.hunger<8||bot.energy<8){
+    if(bot.thirst<8)return 'Ma gorge brûle affreusement… je sens que la soif est en train de m’éteindre.';
+    if(bot.hunger<8)return 'Des crampes atroces me vident… je sens la fin approcher.';
+    if(bot.energy<8)return 'Mes jambes ne répondent plus… je sens mon corps lâcher.';
+    return 'Tout mon corps me brûle… je sens la fin m’emporter.';
+  }
+  if(s.douleur>=55&&!(bot.aiThought&&performance.now()<bot.aiThoughtUntil))return 'La douleur pulse dans tout mon corps. Je dois tenir pourtant.';
+  return thoughtForP10(bot);
+};
+function milaDrawPain(bot,root,hp,t){
+  if(!bot.alive)return;
+  const s=milaSensors(bot);if(s.douleur<35)return;
+  const a=clamp((s.douleur-30)/70,0,1),red=hex('#ff5a3c'),hot=hex('#ffb15e');
+  const pulse=.35+.25*Math.sin(t*(3.5+5*a)+bot.phase),jit=Math.sin(t*27+bot.phase)*.012*a;
+  drawEll(root,jit,1.31+Math.sin(t*21+bot.phase)*.008*a,.238,.085+.03*a,.085+.03*a,.022,red,.55+.75*pulse);
+  drawEll(root,-jit,1.53,.06,.055+.02*a,.055+.02*a,.055,hot,.35+.4*pulse);
+  if(a>.55){drawEll(hp,0,.195,.185,.14,.03,.02,red,.35+.45*pulse);drawEll(root,0,1.27,-.215,.2,.26,.12,red,.15+.2*pulse);}
+}
+function milaTickSensations(){
+  for(const bot of [botGPT,botGrok]){
+    if(!bot.alive)continue;
+    const s=milaSensors(bot);
+    if(s.douleur>=52&&!bot._painLogged){bot._painLogged=true;logJudge(bot.name+' ressent une douleur '+(s.douleur>=75?'insoutenable':'forte')+' : '+s.soif_texte+'.',true,'pain');}
+    if(s.douleur<38)bot._painLogged=false;
+    if((bot.health<24||bot.thirst<8||bot.hunger<8||bot.energy<8)&&!bot._deathLogged){
+      bot._deathLogged=true;
+      logJudge(bot.name+' sent son corps lâcher : '+s.etat_clinique+'. Douleur '+s.douleur+' %.',true,'pain');
+      const txt=bot.id==='grok'?'Non… je sens que ça m’échappe… je ne veux pas finir ici.':'Je sens mes forces me quitter… mon corps est en train de s’éteindre.';
+      queueSpeech(bot.id,txt,3600,0);
+    }
+    if(bot.health>35&&bot.thirst>20&&bot.hunger>20&&bot.energy>20)bot._deathLogged=false;
+  }
+}
+const milaTickWorldP10=milaTickWorld;
+milaTickWorld=function(dt){milaTickWorldP10(dt);milaTickSensations();};
+const milaActionDurationP10=milaActionDuration;
+milaActionDuration=function(bot){const base=milaActionDurationP10(bot);return Math.round(base*(bot.health<30?1.35:bot.health<50?1.12:1)*10)/10;};
