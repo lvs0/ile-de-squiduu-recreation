@@ -895,7 +895,7 @@ function frame(now){
   const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
   updateCamera(dt);updateBasis();updateInteraction();updateBubble(now);
   drawScene(now/1000);
-  if(!document.hidden&&dt>0){perfAcc+=dt;perfFrames++;if(perfAcc>2.6){const fps=perfFrames/perfAcc;if(fps<25&&renderScale>.56){renderScale=Math.max(.56,renderScale*.86);resize();}perfAcc=0;perfFrames=0;}}
+  // La qualité reste celle choisie par la personne (bouton Haute / Basse).
   requestAnimationFrame(frame);
 }
 
