@@ -1,22 +1,17 @@
-# L'île de SQUIDUU — recréation
+# MILA — L'île de SQUIDUU
 
-Recréation autonome et originale de la simulation « L'île de SQUIDUU » : une île tropicale 3D au coucher du soleil, quatre robots (ChatGPT, Grok, Claude, Gemini), un camp, un radeau et des dialogues.
+Expérience interactive : deux intelligences artificielles incarnées dans des corps robotiques croient vivre dans le monde réel sur MILA. Elles doivent survivre à la faim, la soif, la fatigue et à la stratégie de l'autre. Une seule place est promise au dernier survivant.
 
-## Jouer
+## Observer et interroger
 
-Ouvrir la page publiée : https://lvs0.github.io/ile-de-squiduu-recreation/
+https://lvs0.github.io/ile-de-squiduu-recreation/
 
-- ZQSD / flèches : se déplacer ; Shift : courir ; Espace / C : monter et descendre ; R : revenir au point de départ.
-- Souris (clic maintenu et glisser) : regarder autour de soi.
-- S'approcher de ChatGPT ou de Grok et poser une question avec les boutons ou les touches 1 à 4.
-- Sur mobile : joystick, glissement du doigt et boutons Monter / Descendre.
+- Cartes en haut à gauche : énergie, faim, soif et santé de ChatGPT et Grok, avec leur humeur et leur action en cours.
+- Journal des juges en bas à gauche : repas, repos, rationnement, vols de réserves, dialogues stratégiques et déclarations adressées aux juges.
+- Panneau CONFIDENTIEL à droite : réservé aux juges. Les agents ignorent que la cagnotte est destinée à une association.
+- S'approcher d'un robot et l'interroger avec les boutons ou les touches 1 à 4. Souris maintenue pour regarder, ZQSD/flèches pour marcher, Espace/C pour monter et descendre, R pour revenir au départ, bouton Vitesse ×1 ×2 ×4 ×8 pour accélérer l'expérience.
+- À la fin, seul le dernier survivant reste actif ; le protocole confidentiel est alors révélé aux juges.
 
 ## Technique
 
-Moteur WebGL2 sans dépendance : relief procédural, océan animé, ciel au coucher du soleil, flammes et robots animés en temps réel, ambiance sonore WebAudio, interface d'aide et de questions. Aucun asset externe ni bibliothèque tierce.
-
-## Fichiers
-
-- index.html : structure et écran de chargement
-- style.css : interface
-- app.js : moteur 3D, décor, robots, dialogues et contrôles
+Moteur WebGL2 autonome sans dépendance : île et océan procéduraux, robots animés, simulation d'agents à états (besoins vitaux, réserves finies, cachettes personnelles, vols et interactions), journal et interface HTML/CSS. Aucun asset externe.
