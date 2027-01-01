@@ -1267,7 +1267,7 @@ function aiApplyDecision(bot,r){
   }
 }
 decide=function(bot){
-  if(!aiLive.online){bot.aiBusy=false;bot.aiHoard=undefined;return decideBase(bot);}
+  if(!aiLive.online){if(!aiLive.checked){bot.mode="idle";bot.moving=false;bot.think=.2;bot.aiBusy=true;return;}bot.aiBusy=false;bot.aiHoard=undefined;return decideBase(bot);}
   const now=performance.now(),cached=aiLive.next[bot.id];
   if(cached){delete aiLive.next[bot.id];aiApplyDecision(bot,cached);return;}
   aiPrefetchDecision(bot);
