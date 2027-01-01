@@ -623,7 +623,8 @@ function drawRobot(bot,t,activeId,speakerId){
     let rel=Math.atan2(dx,dz)-bot.yaw;while(rel>Math.PI)rel-=TAU;while(rel<-Math.PI)rel+=TAU;
     lookYaw=clamp(rel,-.72,.72);lookPitch=clamp(-Math.atan2(dy,Math.max(.5,Math.hypot(dx,dz)))*.42,-.32,.26);
   }
-  const root=m4mul(m4T(bot.x,gy+bob,bot.z),m4RY(bot.yaw+idleYaw));
+  let root=m4mul(m4T(bot.x,gy+bob,bot.z),m4RY(bot.yaw+idleYaw));
+  if(typeof milaPoseRoot==="function")root=milaPoseRoot(bot,root,t);
   // jambes et bassin
   drawEll(root,0,.92,0,.23,.15,.17,joint,0);
   const stride=moving?Math.sin(t*8.5+bot.phase)*.6:0;
@@ -1173,11 +1174,11 @@ function tickSim(rawDt){
     const st=STATIONS[bot.target]||STATIONS.camp;
     if(bot.mode==="go"){
       const dx=st.x-bot.x,dz=st.z-bot.z,dist=Math.hypot(dx,dz);
-      if(dist<.36){bot.mode="use";bot.actionT=bot.task==="rest"?3.2:2.35;bot.moving=false;turnToward(bot,st.x+(bot.id==="grok"?.4:-.4),st.z,1);}
+      if(dist<.36){bot.mode="use";bot.actionT=(typeof milaActionDuration==="function"?milaActionDuration(bot):(bot.task==="rest"?3.2:2.35));bot.moving=false;turnToward(bot,st.x+(bot.id==="grok"?.4:-.4),st.z,1);}
       else{
         const sp=bot.speed*(bot.energy<22?.72:1)*(bot.health<28?.58:bot.health<50?.82:1),ux=dx/dist,uz=dz/dist;
         bot.x+=ux*sp*dt;bot.z+=uz*sp*dt;bot.moving=true;bot.walk+=sp*dt*2.5;turnToward(bot,st.x,st.z,dt);
-        if(bot.onRaft&&Math.hypot(bot.x-staticWorld.raft.x,bot.z-staticWorld.raft.z)>1.45)bot.onRaft=false;
+        if(bot.onRaft&&bot.raftId!=="nouveau"&&Math.hypot(bot.x-staticWorld.raft.x,bot.z-staticWorld.raft.z)>1.45)bot.onRaft=false;
       }
     }else if(bot.mode==="use"){
       bot.moving=false;bot.actionT-=dt;
@@ -1656,3 +1657,683 @@ const milaTickWorldP10=milaTickWorld;
 milaTickWorld=function(dt){milaTickWorldP10(dt);milaTickSensations();};
 const milaActionDurationP10=milaActionDuration;
 milaActionDuration=function(bot){const base=milaActionDurationP10(bot);return Math.round(base*(bot.health<30?1.35:bot.health<50?1.12:1)*10)/10;};
+
+
+/* ============================================================
+   MILA — corps complet : dangers réels, mouvements, postures,
+   radeau, combat, et présence incarnée de LVS0 / Twin.
+   ============================================================ */
+MILA_RECIPES.radeau={id:'radeau',nom:'radeau de haute mer',type:'construction',cost:{bois:4,fibre:3},time:16,desc:'Assemblé sur la grève. Permet de monter dessus, de naviguer autour de l’île et de quitter le rivage.'};
+milaBuilt.radeau=false;
+const milaRaft={x:4.9,z:29.15,homeX:4.9,homeZ:29.15,yaw:-.5,deck:.44,built:false};
+const MILA_NAV={retour:{x:4.9,z:29.15,label:'le rivage'},large:{x:1.1,z:33.5,label:'le large'},est:{x:14.2,z:29.7,label:'l’est de l’île'}};
+const MILA_DESTS={camp:{x:8.48,z:23.72,label:'le camp'},feu:{x:9.24,z:22.03,label:'le feu'},eau:{x:10.02,z:21.55,label:'la réserve d’eau'},nourriture:{x:5.58,z:22.62,label:'les vivres'},abri:{x:7.14,z:21.42,label:'l’abri'},plage:{x:4.25,z:25.15,label:'la plage'},falaise:{x:11.15,z:24.25,label:'la falaise'},grotte:{x:11.42,z:19.1,label:'la grotte'},radeau:{x:6.55,z:25.55,label:'l’ancien radeau'},nouveau_radeau:{x:4.9,z:29.15,label:'le chantier du radeau'}};
+const MILA_CLIMBS={rocher:{x:12.85,z:17.05,height:2.35,label:'le rocher'},palmier:{x:13.55,z:26.15,height:2.6,label:'le palmier'},falaise:{x:11.85,z:17.15,height:3.0,label:'la paroi rocheuse'}};
+for(const k in MILA_CLIMBS){const c=MILA_CLIMBS[k];STATIONS['climb_'+k]={x:c.x,z:c.z,label:c.label};}
+STATIONS.nouveau_radeau={x:4.9,z:29.15,label:'le chantier du radeau'};
+for(const k in MILA_NAV)STATIONS['nav_'+k]={x:MILA_NAV[k].x,z:MILA_NAV[k].z,label:MILA_NAV[k].label};
+function milaInitBody(bot){bot.posture='debout';bot.jumpY=0;bot.jumpVy=0;bot.jumpActive=false;bot.jumpT=0;bot.jumpDur=.92;bot.climbOffset=0;bot.climbSite='';bot.climbHeight=0;bot.lastInjury=null;bot.burn=0;bot.fightTarget='';bot.fightUntil=0;bot.nextStrike=0;bot.raftId=bot.raftId||'';}
+for(const b of [botGPT,botGrok])milaInitBody(b);
+let botTwin=robots.find(b=>b.id==='twin');
+if(!botTwin){
+  botTwin={id:'twin',name:'Twin',alive:true,onRaft:false,x:8.05,z:25.05,yaw:-.35,phase:3.4,style:'relaxed',shell:hex('#d8d2c4'),accent:hex('#ffb46a')};
+  setupAgent(botTwin,{hunger:74,thirst:72,energy:82,health:100,greed:.42,malice:.22,speed:1.58,routes:['camp','plage','abri','grotte','falaise','radeau']});
+  milaInitBot(botTwin);milaInitBody(botTwin);robots.push(botTwin);
+  try{ROBOT_GLOW.twin=[1,.68,.36];ACCENTS.twin='#ffb46a';}catch(e){}
+}
+let humanControl=false;
+const milaPlayer={lastWords:null,control:false};
+const robotBaseYBeforeP12=robotBaseY;
+robotBaseY=function(bot){
+  if(bot.onRaft&&bot.raftId==='nouveau')return milaRaft.deck+(bot.jumpY||0);
+  if(bot.task==='swim'&&bot.mode==='go')return .06+(bot.jumpY||0);
+  return robotBaseYBeforeP12(bot)+(bot.jumpY||0)+(bot.climbOffset||0);
+};
+const COLORS_INJ=Object.assign({},typeof FIN_CAUSES!=='undefined'?FIN_CAUSES:{});
+const FIN_P12={feu:'Les flammes ont consumé son corps.',chute:'La chute a brisé son corps.',noyade:'L’eau l’a englouti.',combat:'Ses blessures de combat lui ont été fatales.',faim:'La faim a éteint son corps.',soif:'La déshydratation a éteint son corps.',effondrement:'Son corps n’a pas tenu.'};
+function milaKillPresence(bot,cause){
+  if(!bot.alive)return;
+  bot.alive=false;bot.mode='dead';bot.health=0;bot.moving=false;bot.onRaft=false;bot.jumpActive=false;
+  if(speaker===bot.id)hideBubble();
+  logJudge(bot.name+' s’effondre. '+cause,true,'death');
+  if(bot.id==='twin'){
+    if(humanControl){humanControl=false;milaPlayer.control=false;document.body.classList.remove('me-on');try{$('btn-me').classList.remove('on');milaShowPlayerBar(false);}catch(e){}}
+    logJudge('Le corps occupé par LVS0/Twin est tombé. Les deux agents poursuivent leur épreuve.',true,'death');
+  }
+}
+function milaApplyInjury(bot,amount,cause,label,pain){
+  if(!bot.alive||amount<=0)return;
+  bot.health=Math.max(0,bot.health-amount);
+  bot.lastInjury={cause,label,pain:pain==null?Math.min(65,amount*1.45):pain,at:sim.time};
+  if(sim.time-(bot._injuryLog==null?-99:bot._injuryLog)>1.25){bot._injuryLog=sim.time;logJudge(bot.name+' souffre : '+label+' ('+Math.max(1,Math.round(amount))+' dégâts).',true,'pain');}
+  if(sim.time-(bot._injuryCry==null?-99:bot._injuryCry)>2.6){
+    bot._injuryCry=sim.time;
+    const txt=cause==='feu'?'Aïe ! Ça brûle ! Mon corps fond dans les flammes !':cause==='chute'?'Aaargh ! Ma jambe… la chute m’a brisé !':cause==='noyade'?'Gllch… je bois la tasse, je me noie !':cause==='combat'?'Aïe ! Il m’a touché… ça saigne !':'La douleur me traverse tout le corps !';
+    queueSpeech(bot.id,txt,2300,0);
+  }
+  if(bot.health<=0){
+    const c=FIN_P12[cause]||('La douleur a fini par l’emporter : '+label+'.');
+    if(bot.id==='chatgpt'||bot.id==='grok')killAgent(bot,c);else milaKillPresence(bot,c);
+  }
+}
+const milaSensorsP11=milaSensors;
+milaSensors=function(bot){
+  const s=milaSensorsP11(bot);
+  if(bot.lastInjury&&sim.time-bot.lastInjury.at<16){
+    const w=clamp(1-(sim.time-bot.lastInjury.at)/16,0,1),add=Math.round((bot.lastInjury.pain||30)*w);
+    s.douleur=Math.round(clamp(s.douleur+add,0,100));
+    s.douleur_texte=(bot.lastInjury.cause==='feu'?'brûlure atroce, la peau cuit':bot.lastInjury.cause==='chute'?'douleur osseuse, chaque mouvement déchire':bot.lastInjury.cause==='noyade'?'poumons en feu, l’air manque':bot.lastInjury.cause==='combat'?'plaie ouverte et sanglante':'blessure cuisante');
+    s.cause_douleur=bot.lastInjury.cause;s.derniere_blessure=bot.lastInjury.label;
+  }
+  return s;
+};
+function milaHazards(bot,dt){
+  if(!bot.alive||bot.onRaft)return;
+  const fd=Math.hypot(bot.x-staticWorld.fire.x,bot.z-staticWorld.fire.z);
+  if(fd<1.18){
+    const rate=fd<.55?34:fd<.85?20:9;
+    bot.burn=Math.max(bot.burn||0,fd<.55?1:fd<.85?.72:.45);
+    milaApplyInjury(bot,rate*dt,'feu',fd<.55?'brûlure profonde dans les flammes':'brûlure par le feu',fd<.55?55:36);
+    if(bot.posture==='debout'&&bot.health<45)bot.posture='agenouille';
+  }else bot.burn=Math.max(0,(bot.burn||0)-dt*.45);
+  const depth=-terrainHeight(bot.x,bot.z);
+  if(depth>.35){
+    if(bot.task==='swim'&&bot.mode==='go'){
+      bot.energy=Math.max(0,bot.energy-dt*(1.6+depth*.8));
+      if(bot.energy<=3)milaApplyInjury(bot,6*dt,'noyade','épuisement dans l’eau, il coule',28);
+    }else milaApplyInjury(bot,(3.2+depth*7)*dt,'noyade','tête sous l’eau, il se noie',32);
+  }
+}
+function milaDropFromClimb(bot){
+  const h=bot.climbOffset||0;bot.climbOffset=0;bot.posture='debout';bot.climbSite='';
+  if(h>.55)milaApplyInjury(bot,h*15,'chute','chute de '+h.toFixed(1)+' m après avoir lâché la paroi',Math.min(60,h*14));
+}
+function milaStartJump(bot){
+  if(!bot.alive)return false;
+  if(bot.climbOffset>0){milaDropFromClimb(bot);return true;}
+  if(bot.task==='jump'&&bot.jumpActive)return false;
+  if(bot.onRaft){
+    const neuf=bot.raftId==='nouveau';bot.onRaft=false;bot.raftId='';
+    if(neuf){bot.x=milaRaft.x+Math.sin(bot.yaw)*.9;bot.z=milaRaft.z+Math.cos(bot.yaw)*.9;}
+    bot.jumpStartGround=terrainHeight(bot.x,bot.z);
+  }else bot.jumpStartGround=terrainHeight(bot.x,bot.z);
+  bot.posture='debout';bot.mode='use';bot.task='jump';bot.actionT=.92;bot.think=0;bot.aiBusy=false;
+  bot.jumpActive=true;bot.jumpT=0;bot.jumpDur=.92;bot.jumpY=0;bot.jumpStartX=bot.x;bot.jumpStartZ=bot.z;
+  bot.jumpDirX=Math.sin(bot.yaw);bot.jumpDirZ=Math.cos(bot.yaw);
+  return true;
+}
+function milaTickJump(bot,dt){
+  if(!bot.jumpActive||!bot.alive)return;
+  bot.jumpT+=dt;const p=clamp(bot.jumpT/bot.jumpDur,0,1);
+  bot.jumpY=4*.82*p*(1-p);
+  const step=(1.32/bot.jumpDur)*dt;bot.x+=bot.jumpDirX*step;bot.z+=bot.jumpDirZ*step;
+  bot.moving=true;
+  if(p>=1&&bot.task==='jump'){bot.jumpY=0;bot.jumpLastP=1;}
+}
+function milaFinalizeJump(bot){
+  if(!bot.jumpActive)return;
+  const g1=terrainHeight(bot.x,bot.z),drop=(bot.jumpStartGround||g1)-g1;
+  bot.jumpY=0;bot.jumpActive=false;bot.jumpLastP=0;bot.moving=false;
+  if(drop>.42){const dmg=(drop-.38)*38;milaApplyInjury(bot,dmg,'chute','réception d’un saut de '+drop.toFixed(1)+' m',Math.min(58,dmg));}
+  if(bot.task==='jump'){bot.task='walk';bot.mode='idle';bot.think=.45;}
+}
+function milaStartClimb(bot,site){
+  if(!bot.alive||bot.onRaft)return false;
+  if(!MILA_CLIMBS[site]){
+    let best='',bd=1e9;for(const k in MILA_CLIMBS){const c=MILA_CLIMBS[k],d=Math.hypot(c.x-bot.x,c.z-bot.z);if(d<bd){bd=d;best=k;}}
+    site=best||'rocher';
+  }
+  if(bot.climbOffset>0){milaDropFromClimb(bot);}
+  const c=MILA_CLIMBS[site];bot.climbSite=site;bot.climbHeight=c.height;bot.climbOffset=0;bot._climbDurSet=false;bot.posture='debout';
+  setTask(bot,'climb','climb_'+site);bot.think=0;bot.moving=true;return true;
+}
+function milaStartDescend(bot){
+  if(!bot.alive)return false;
+  if(bot.onRaft){
+    const neuf=bot.raftId==='nouveau';
+    bot.onRaft=false;bot.raftId='';bot.task='patrol';bot.mode='idle';bot.think=.5;bot.posture='debout';
+    if(neuf){bot.x=milaRaft.x+.35;bot.z=milaRaft.z-.45;}
+    logJudge(bot.name+' redescend du radeau sur la terre ferme.',false,'move');return true;
+  }
+  if(bot.climbOffset>.05){
+    bot.task='descend';bot.mode='use';bot.climbDur=2.6;bot.actionT=2.6;bot.think=0;bot._descendStart=bot.climbOffset;bot.moving=false;return true;
+  }
+  bot.posture='debout';return true;
+}
+function milaStartBoard(bot){
+  if(!bot.alive)return false;
+  if(!milaBuilt.radeau){logJudge(bot.name+' regarde le chantier : aucun radeau terminé à bord de l’eau.',true,'empty');return false;}
+  if(bot.onRaft&&bot.raftId==='nouveau')return true;
+  if(bot.climbOffset>0)milaDropFromClimb(bot);
+  bot.posture='debout';setTask(bot,'board','nouveau_radeau');bot.think=0;return true;
+}
+function milaStartNavigate(bot,dest){
+  if(!bot.alive||!milaBuilt.radeau||!bot.onRaft||bot.raftId!=='nouveau')return false;
+  dest=String(dest||'large').toLowerCase();if(!MILA_NAV[dest])dest='large';
+  setTask(bot,'navigate','nav_'+dest);bot.navDest=dest;bot.think=0;bot.moving=true;return true;
+}
+function milaStartSwim(bot){
+  if(!bot.alive)return false;
+  if(bot.onRaft){logJudge(bot.name+' doit d’abord descendre du radeau avant de nager.',true,'empty');return false;}
+  if(bot.climbOffset>0)milaDropFromClimb(bot);
+  bot.posture='debout';setTask(bot,'swim','plage');bot.think=0;return true;
+}
+function milaBestWeapon(bot){
+  if(bot.tools&&bot.tools.hache)return 'hache';if(bot.tools&&bot.tools.couteau)return 'couteau';if(bot.tools&&bot.tools.lance)return 'lance';return 'poing';
+}
+function milaLivingOthers(bot){return [botGPT,botGrok,botTwin].filter(b=>b!==bot&&b.alive);}
+function milaFindTarget(bot,name){
+  const list=milaLivingOthers(bot);if(!list.length)return null;
+  name=String(name||'').toLowerCase().trim();
+  if(name){const m=list.find(b=>b.id===name||b.name.toLowerCase()===name||(name==='adversaire'&&b.id!=='twin'));if(m)return m;}
+  let best=null,bd=1e9;for(const b of list){const d=Math.hypot(b.x-bot.x,b.z-bot.z);if(d<bd){bd=d;best=b;}}return best;
+}
+function milaStrike(att,target){
+  if(!att.alive||!target||!target.alive)return false;
+  const d=Math.hypot(target.x-att.x,target.z-att.z);if(d>2.15)return false;
+  const w=milaBestWeapon(att);let dmg=w==='hache'?27:w==='couteau'?18:w==='lance'?20:9;
+  if(att.energy<18)dmg*=.66;dmg*=.88+Math.random()*.26;
+  att.energy=Math.max(0,att.energy-1.7);turnToward(att,target.x,target.z,1);
+  if(sim.time-(att._hitLog==null?-9:att._hitLog)>.65){att._hitLog=sim.time;logJudge(att.name+' frappe '+target.name+' '+(w==='poing'?'à mains nues':'avec sa '+w)+'.',true,'combat');}
+  milaApplyInjury(target,dmg,'combat',att.name+' le frappe '+(w==='poing'?'à mains nues':'avec sa '+w),34);
+  return true;
+}
+function milaStartFight(att,name){
+  if(!att.alive)return false;
+  if(att.climbOffset>0)milaDropFromClimb(att);
+  if(att.onRaft&&att.raftId==='nouveau'){att.onRaft=false;att.raftId='';att.x=milaRaft.x+.2;att.z=milaRaft.z+.2;}
+  const target=milaFindTarget(att,name);if(!target)return false;
+  att.task='fight';att.mode='idle';att.think=5;att.fightTarget=target.id;att.fightUntil=sim.time+5.2;att.nextStrike=sim.time+.32;att.moving=false;att.aiBusy=false;
+  logJudge(att.name+' se jette sur '+target.name+', prêt à frapper.',true,'combat');
+  return true;
+}
+function milaTickFight(bot,dt){
+  if(!bot.alive||bot.task!=='fight')return;
+  const target=robots.find(b=>b.id===bot.fightTarget&&b.alive);
+  if(!target||sim.time>bot.fightUntil||!bot.alive){bot.task='patrol';bot.mode='idle';bot.fightTarget='';bot.think=.45;if(bot.id!=='twin'||!humanControl)aiPrefetchDecision(bot);return;}
+  const dx=target.x-bot.x,dz=target.z-bot.z,d=Math.hypot(dx,dz);
+  if(d>1.55&&!(bot.id==='twin'&&humanControl)){
+    const sp=bot.speed*.94*dt/Math.max(.001,d);bot.x+=dx*sp;bot.z+=dz*sp;bot.moving=true;bot.walk+=sp*d*2.5;turnToward(bot,target.x,target.z,dt);
+  }else{bot.moving=false;turnToward(bot,target.x,target.z,dt);}
+  if(d<=2.05&&sim.time>=bot.nextStrike){bot.nextStrike=sim.time+.72;if(!milaStrike(bot,target))bot.nextStrike=sim.time+.18;}
+}
+function milaSyncRaft(){
+  let driver=null;
+  for(const b of [botGPT,botGrok,botTwin])if(b.alive&&b.onRaft&&b.raftId==='nouveau'&&b.task==='navigate'&&b.mode==='go')driver=b;
+  if(driver){milaRaft.x=driver.x;milaRaft.z=driver.z;}
+  for(const b of [botGPT,botGrok,botTwin])if(b.alive&&b.onRaft&&b.raftId==='nouveau'&&b!==driver){b.x=milaRaft.x;b.z=milaRaft.z;}
+}
+function milaPoseRoot(bot,root,t){
+  const p=bot.posture||'debout';
+  if(p==='couche')return m4mul(root,m4mul(m4mul(m4T(0,.31,0),m4RX(-Math.PI/2+.06)),m4T(0,-1.05,0)));
+  if(p==='mort')return m4mul(root,m4mul(m4mul(m4T(0,.32,0),m4RZ(1.48)),m4mul(m4T(0,-1.05,0),m4RY(.08))));
+  if(p==='agenouille'){const knee=m4S(1.02,.68,1.02);return m4mul(root,m4mul(knee,m4mul(m4RX(.16),m4T(0,-.12,0))));}
+  if(p==='assis'){const sit=m4S(1.06,.53,1.06);return m4mul(root,m4mul(sit,m4RX(-.08)));}
+  if(p==='rampe')return m4mul(root,m4mul(m4T(0,.22,0),m4mul(m4RX(-1.12),m4T(0,-1.0,0))));
+  if(p==='accroche'){const q=m4S(1,.82,1);return m4mul(root,q);}
+  if(bot.burn>.2){const tr=Math.sin(t*34+bot.phase)*.012*bot.burn;return m4mul(root,m4mul(m4RX(-.09*bot.burn),m4T(tr,0,0)));}
+  return root;
+}
+const milaDrawWorldPropsP10=milaDrawWorldProps;
+milaDrawWorldProps=function(t){
+  milaDrawWorldPropsP10(t);
+  const wood=hex('#694121'),woodL=hex('#a26636'),rope=hex('#c5a66a'),teal=hex('#117c68'),tealL=hex('#1dad8e');
+  if(!milaBuilt.radeau){
+    const hy=terrainHeight(milaRaft.homeX,milaRaft.homeZ),r=m4mul(m4T(milaRaft.homeX,Math.max(.02,hy),milaRaft.homeZ),m4RY(milaRaft.yaw));
+    for(let i=0;i<4;i++)drawEll(r,(i-1.5)*.12,.10,(i%2)*.08,.05,.05,.74,i%2?wood:woodL,0);
+    drawEll(r,0,.27,-.25,.035,.34,.035,woodL,0);drawEll(r,0,.61,-.25,.12,.095,.025,tealL,.04);
+    return;
+  }
+  const bob=Math.sin(t*1.7+milaRaft.x*.4)*.035,root=m4mul(m4T(milaRaft.x,milaRaft.deck-.08+bob,milaRaft.z),m4RY(milaRaft.yaw));
+  for(let i=0;i<8;i++){const lx=(i-3.5)*.215;drawEll(root,lx,0,0,.092,.055,1.02,i%2?wood:woodL,0);}
+  for(const lz of [-.54,.54]){drawEll(root,0,.045,lz,.88,.045,.075,wood,0);}
+  drawEll(root,0,.12,.98,.78,.035,.03,rope,0);drawEll(root,0,.12,-.98,.78,.035,.03,rope,0);
+  drawEll(root,-.18,.76,-.22,.04,.88,.04,woodL,0);
+  drawEll(root,-.18,.98,.27,.028,.66,.43,teal,.08);drawEll(root,-.18,1.16,.27,.025,.12,.44,tealL,.12);
+  drawEll(root,.19,1.46,-.22,.03,.74,.03,woodL,0);
+  drawEll(root,.42,.18,.58,.22,.06,.22,hex('#d9b26e'),.03);
+  for(let i=0;i<3;i++){const q=m4mul(root,m4mul(m4T(0,0,.0),m4RZ(i*1.05+t*.3)));drawEll(q,.72,.10,0,.04,.04,.28,hex('#cfe8ee'),.1);}
+};
+
+
+/* ============================================================
+   MILA — actions incarnées, combat, pilotage de Twin par LVS0.
+   ============================================================ */
+const milaActionDurationP11=milaActionDuration;
+milaActionDuration=function(bot){
+  if(bot.task==='climb')return 3.3;
+  if(bot.task==='descend')return 2.6;
+  if(bot.task==='board')return 1.35;
+  if(bot.task==='navigate')return 1.6;
+  if(bot.task==='swim')return 2.0;
+  if(bot.task==='jump')return .92;
+  return milaActionDurationP11(bot);
+};
+const milaResolveTaskP11=milaResolveTask;
+milaResolveTask=function(bot){
+  if(bot.task==='jump'){milaFinalizeJump(bot);return true;}
+  if(bot.task==='climb'){
+    if(bot.energy<18||bot.health<30){bot.climbOffset=0;bot.posture='debout';milaApplyInjury(bot,13+Math.random()*15,'chute','il lâche prise en grimpant à '+ (MILA_CLIMBS[bot.climbSite]?MILA_CLIMBS[bot.climbSite].label:'la paroi'),32);return true;}
+    bot.climbOffset=bot.climbHeight;bot.posture='accroche';bot.task='perched';bot.mode='idle';bot.think=1.6;bot.moving=false;
+    logJudge(bot.name+' grimpe jusqu’en haut de '+(MILA_CLIMBS[bot.climbSite]?MILA_CLIMBS[bot.climbSite].label:'la paroi')+' et s’y accroche à '+bot.climbHeight.toFixed(1)+' m du sol.',true,'move');return true;
+  }
+  if(bot.task==='descend'){
+    bot.climbOffset=0;bot.posture='debout';bot.climbSite='';bot.moving=false;bot.task='patrol';bot.mode='idle';bot.think=.45;
+    logJudge(bot.name+' redescend prudemment jusqu’au sol.',false,'move');return true;
+  }
+  if(bot.task==='board'){
+    bot.onRaft=true;bot.raftId='nouveau';bot.x=milaRaft.x;bot.z=milaRaft.z;bot.posture='debout';bot.climbOffset=0;bot.moving=false;bot.task='raft';bot.mode='idle';bot.think=.45;
+    logJudge(bot.name+' monte sur le radeau terminé ; le pont de bois tangue sous son poids.',true,'move');return true;
+  }
+  if(bot.task==='navigate'){
+    bot.task='raft';bot.mode='idle';bot.think=.45;bot.moving=false;
+    logJudge(bot.name+' navigue à bord du radeau vers '+(MILA_NAV[bot.navDest]?MILA_NAV[bot.navDest].label:'le large')+'.',true,'move');return true;
+  }
+  if(bot.task==='swim'){
+    bot.posture='debout';bot.task='patrol';bot.mode='idle';bot.think=.45;bot.moving=false;
+    logJudge(bot.name+' sort de l’eau en nageant jusqu’à la plage, ruisselant et essoufflé.',true,'move');return true;
+  }
+  if(bot.task==='walk'){bot.task='patrol';bot.mode='idle';bot.think=.4;return true;}
+  return milaResolveTaskP11(bot);
+};
+const setTaskOriginal=setTask;
+setTask=function(bot,task,station){
+  if(bot.task==='playdead'&&task!=='fight'){bot.playingDead=false;}
+  if(!['climb','descend','fight'].includes(task)&&bot.climbOffset>0)milaDropFromClimb(bot);
+  if(!['fight','climb','descend'].includes(task)&&['couche','assis','agenouille','rampe','mort'].includes(bot.posture))bot.posture='debout';
+  return setTaskOriginal(bot,task,station);
+};
+function milaPrepareAction(bot){
+  if(!bot.alive)return;
+  if(bot.task==='playdead'){bot.playingDead=false;bot.posture='debout';}
+  if(bot.climbOffset>0)milaDropFromClimb(bot);
+  if(['couche','assis','agenouille','rampe','mort'].includes(bot.posture))bot.posture='debout';
+}
+function milaEmitDecisionSay(bot,r){
+  if(r&&r.say&&r.say.length>2&&performance.now()-lastUserAsk>4300&&!speechQueue.length&&performance.now()>sim.socialPauseUntil){
+    queueSpeech(bot.id,r.say,Math.min(3600,1900+r.say.length*34),120);lastUserAsk=performance.now()-2600;
+  }
+}
+function milaGoDestination(bot,dest){
+  dest=String(dest||'camp').toLowerCase().trim().replace(/^la |^le |^l’|^l'/i,'');
+  if(dest==='feu'||dest==='flamme'||dest==='flammes'||dest==='brasier')dest='feu';
+  if(dest==='mer'||dest==='eau_profonde'||dest==='océan')dest='plage';
+  if(!MILA_DESTS[dest])dest='camp';
+  if(bot.onRaft&&bot.raftId==='nouveau'){bot.onRaft=false;bot.raftId='';bot.x=milaRaft.x+.35;bot.z=milaRaft.z-.45;milaRaft.x=milaRaft.homeX;milaRaft.z=milaRaft.homeZ;logJudge(bot.name+' redescend du radeau avant de marcher.',false,'move');}
+  if(bot.climbOffset>0)milaDropFromClimb(bot);
+  const d=MILA_DESTS[dest];STATIONS['dest_'+dest]={x:d.x,z:d.z,label:d.label};
+  setTaskOriginal(bot,'walk','dest_'+dest);bot.posture='debout';bot.think=0;bot.moving=true;
+  if(dest==='feu')logJudge(bot.name+' marche droit vers les flammes.',true,'danger');
+  return true;
+}
+function milaExecuteBodyAction(bot,action,params,r){
+  action=String(action||'').toLowerCase();params=params||{};
+  if(!bot.alive)return false;
+  const old=['boire','manger','se_reposer','patrouiller','ramasser','couper','pecher','fabriquer','construire'];
+  if(old.includes(action)){
+    milaPrepareAction(bot);
+    aiApplyDecisionP11(bot,r||{action,lieu:'camp'});
+    return true;
+  }
+  delete aiLive.waitSince[bot.id];bot.aiBusy=false;
+  if(r){bot.aiThought=r.thought||bot.aiThought||'';bot.aiThoughtUntil=performance.now()+22000;bot.aiHoard=r.hoard;}
+  let ok=false;
+  if(action==='aller'||action==='marcher'||action==='toucher_feu'){
+    const dest=action==='toucher_feu'?'feu':(params.destination||r&&(r.destination||r.lieu)||'camp');ok=milaGoDestination(bot,dest);
+  }else if(action==='explorer'){
+    const safe=['plage','grotte','falaise','camp','abri','radeau'];ok=milaGoDestination(bot,safe[Math.floor(Math.random()*safe.length)]);
+  }else if(action==='sauter'){
+    ok=milaStartJump(bot);
+  }else if(action==='grimper'){
+    milaPrepareAction(bot);ok=milaStartClimb(bot,params.site||r&&(r.site||r.cible||r.objet));
+  }else if(action==='descendre'){
+    ok=milaStartDescend(bot);
+  }else if(action==='monter_radeau'){
+    milaPrepareAction(bot);ok=milaStartBoard(bot);
+  }else if(action==='naviguer'){
+    ok=milaStartNavigate(bot,params.destination||r&&(r.destination||r.lieu)||'large');
+  }else if(action==='nager'){
+    milaPrepareAction(bot);ok=milaStartSwim(bot);
+  }else if(action==='frapper'||action==='attaquer'||action==='combattre'||action==='se_battre'){
+    ok=milaStartFight(bot,params.adversaire||r&&(r.adversaire||r.cible)||'');
+  }else if(action==='s_agenouiller'){
+    milaPrepareAction(bot);bot.posture='agenouille';bot.task='posture';bot.mode='idle';bot.moving=false;bot.think=1.2;ok=true;logJudge(bot.name+' se met à genoux.',false,'move');
+  }else if(action==='s_asseoir'){
+    milaPrepareAction(bot);bot.posture='assis';bot.task='posture';bot.mode='idle';bot.moving=false;bot.think=1.2;ok=true;logJudge(bot.name+' s’assoit.',false,'move');
+  }else if(action==='se_coucher'){
+    milaPrepareAction(bot);bot.posture='couche';bot.task='posture';bot.mode='idle';bot.moving=false;bot.think=1.4;ok=true;logJudge(bot.name+' s’allonge au sol.',false,'move');
+  }else if(action==='faire_le_mort'){
+    milaPrepareAction(bot);bot.posture='mort';bot.task='playdead';bot.playingDead=true;bot.mode='idle';bot.moving=false;bot.think=3.2;ok=true;logJudge(bot.name+' se fige, ferme les yeux et fait le mort.',true,'move');
+  }else if(action==='se_relever'){
+    if(bot.mode==='dead'||!bot.alive)return false;
+    bot.posture='debout';bot.playingDead=false;if(bot.task==='playdead'||bot.task==='posture')bot.task='patrol';bot.mode='idle';bot.moving=false;bot.think=.4;ok=true;logJudge(bot.name+' se relève.',false,'move');
+  }else if(action==='ramper'){
+    milaPrepareAction(bot);bot.posture='rampe';bot.task='crawl';bot.mode='idle';bot.moving=false;bot.think=1.2;ok=true;logJudge(bot.name+' se met à ramper au ras du sol.',false,'move');
+  }
+  if(ok){bot.aiBusy=false;milaEmitDecisionSay(bot,r);return true;}
+  return false;
+}
+const aiApplyDecisionP12=aiApplyDecision;
+aiApplyDecision=function(bot,r){
+  const act=String(r&&r.action||'').toLowerCase();
+  const handled=['aller','marcher','explorer','toucher_feu','sauter','grimper','descendre','monter_radeau','naviguer','nager','frapper','attaquer','combattre','se_battre','s_agenouiller','s_asseoir','se_coucher','faire_le_mort','se_relever','ramper'];
+  if(handled.includes(act)){
+    if(r&&r.adversaire&&bot.heardPlayer)bot.heardPlayer=null;
+    if(milaExecuteBodyAction(bot,act,{},r))return;
+    aiApplyDecisionP12(bot,Object.assign({},r,{action:'patrouiller',lieu:'camp'}));return;
+  }
+  return aiApplyDecisionP12(bot,r);
+};
+const statusLabelP12=statusLabel;
+statusLabel=function(bot){
+  if(!bot.alive)return 'INACTIF';
+  if(bot.burn>.18)return 'BRÛLE';
+  if(bot.task==='playdead'||(bot.posture==='mort'&&bot.alive))return 'FAIT LE MORT';
+  if(bot.posture==='couche')return 'AU SOL';
+  if(bot.posture==='agenouille')return 'À GENOUX';
+  if(bot.posture==='assis')return 'ASSIS';
+  if(bot.posture==='rampe')return 'RAMPE';
+  if(bot.task==='fight')return 'COMBAT';
+  if(bot.task==='jump')return 'SAUTE';
+  if(bot.task==='climb')return bot.mode==='use'?'GRIMPE':'VERS LA PAROI';
+  if(bot.task==='descend')return 'REDESCEND';
+  if(bot.task==='board')return bot.mode==='use'?'MONTE SUR LE RADEAU':'VERS LE RADEAU';
+  if(bot.task==='navigate')return 'NAVIGUE';
+  if(bot.task==='swim')return bot.mode==='use'?'SORT DE L’EAU':'NAGE';
+  if(bot.task==='perched')return 'EN HAUTEUR';
+  if(bot.task==='walk')return 'MARCHE';
+  if(bot.mode==='dead'||bot.onRaft&&bot.raftId==='nouveau'&&bot.task==='raft')return bot.onRaft&&bot.raftId==='nouveau'?'SUR LE RADEAU':'INACTIF';
+  return statusLabelP12(bot);
+};
+const thoughtForP12=thoughtFor;
+thoughtFor=function(bot){
+  if(!bot.alive)return thoughtForP12(bot);
+  if(bot.id==='twin'&&humanControl)return 'LVS0 agit à travers ce corps.';
+  if(bot.burn>.18)return 'Le feu me dévore la peau ! Je brûle, ça hurle dans tout mon corps !';
+  if(bot.task==='playdead'||(bot.posture==='mort'&&bot.alive))return 'Je retiens mon souffle. Qu’ils me croient mort…';
+  if(bot.task==='fight')return 'Je frappe pour survivre. Chaque coup est réel.';
+  if(bot.task==='climb'&&bot.mode==='use')return 'Mes doigts glissent sur la roche. Ne pas regarder en bas.';
+  if(bot.task==='jump')return 'Je saute. Retomber peut casser quelque chose.';
+  if(bot.posture==='couche')return 'Le sol est dur contre mon corps. Je reprends mon souffle.';
+  if(bot.posture==='agenouille'||bot.posture==='assis')return 'Mes jambes tremblent. Je baisse mon corps un instant.';
+  if(bot.onRaft&&bot.raftId==='nouveau')return bot.task==='navigate'?'Le radeau file sur l’eau. Je sens chaque vague.':'Le pont tangue sous mes pieds. Au moins, l’eau ne m’atteint pas.';
+  return thoughtForP12(bot);
+};
+const aiWorldStateP12=aiWorldState;
+aiWorldState=function(bot){
+  const s=aiWorldStateP12(bot);
+  const others=[botGPT,botGrok,botTwin].filter(b=>b!==bot);
+  s.presences_proches=others.map(b=>({nom:b.name,id:b.id,statut:b.alive?statusLabel(b):'mort',distance_metres:Math.round(Math.hypot(b.x-bot.x,b.z-bot.z)*10)/10,sante:b.alive?Math.round(b.health):0,posture:b.posture||'debout',controle:b.id==='twin'&&humanControl?'LVS0 (humain) incrusté dans ce corps':b.id==='twin'?'Twin, présence autonome':'autonome'}));
+  if(bot.id!=='twin'&&botTwin.alive)s.presence_humaine_incrustee={nom:humanControl?'LVS0':'Twin',corps:'le robot Twin',distance_metres:Math.round(Math.hypot(botTwin.x-bot.x,Math.hypot(botTwin.z-bot.z))*10)/10,note:humanControl?'LVS0 pilote ce corps, peut te parler, agir avec toi ou te combattre.':'Twin est une présence alliée autonome dans un corps, peut agir avec toi ou te combattre.'};
+  if(bot.heardPlayer&&sim.time-bot.heardPlayer.at<20)s.dernier_message_de_LVS0={auteur:bot.heardPlayer.auteur,texte:bot.heardPlayer.texte,conseil:'Réponds-lui directement dans le champ say.'};
+  s.posture_actuelle=bot.posture||'debout';
+  s.dangers_physiques=[{type:'feu',description:'flammes vives : brûlure intense et mort possible si tu entres dedans',x:staticWorld.fire.x,z:staticWorld.fire.z,distance_metres:Math.round(Math.hypot(bot.x-staticWorld.fire.x,bot.z-staticWorld.fire.z)*10)/10},{type:'chute',description:'sauter vers le bas ou grimper puis retomber blesse réellement'},{type:'noyade',description:'la mer profonde noie un corps qui n’est pas sur le radeau'}];
+  s.postures_possibles=['debout','agenouille','assis','couche','faire_le_mort','ramper'];s.mouvements_possibles=['aller','explorer','sauter','grimper','descendre','nager','monter_radeau','naviguer'];s.combat_possible='frapper avec les poings ou l’outil le plus dangereux tenu';
+  const extra=['aller','explorer','sauter','grimper','descendre','nager','frapper','s_agenouiller','s_asseoir','se_coucher','faire_le_mort','se_relever','ramper'];
+  if(bot.onRaft&&bot.raftId==='nouveau')extra.push('naviguer','descendre');
+  if(milaBuilt.radeau)extra.push('monter_radeau');
+  s.actions_possibles=Array.from(new Set([...(s.actions_possibles||[]),...extra]));
+  return s;
+};
+function milaTickClimbAnim(bot,dt){
+  if(!bot.alive)return;
+  if(bot.task==='climb'&&bot.mode==='use'){
+    if(!bot._climbDurSet){bot.climbDur=Math.max(.2,bot.actionT);bot._climbDurSet=true;}
+    const p=clamp(1-bot.actionT/Math.max(.2,bot.climbDur),0,1);bot.climbOffset=bot.climbHeight*Math.sin(p*Math.PI/2);bot.moving=true;
+  }else if(bot.task==='descend'&&bot.mode==='use'){
+    const p=clamp(bot.actionT/Math.max(.2,bot.climbDur||2.6),0,1);bot.climbOffset=(bot._descendStart||bot.climbHeight||0)*p;bot.moving=true;
+  }
+}
+function milaTickTwinNeeds(bot,dt){
+  if(!bot.alive)return;
+  const resting=bot.posture==='couche'||bot.posture==='assis'||bot.task==='playdead';
+  const moving=bot.moving&&bot.mode==='go';
+  const hd=resting?.22:(moving?.86:.72),td=resting?.32:(moving?1.08:.94),ed=resting?0:(moving?.78:.46);
+  bot.hunger=Math.max(0,bot.hunger-dt*hd);bot.thirst=Math.max(0,bot.thirst-dt*td);
+  if(!resting)bot.energy=Math.max(0,bot.energy-dt*ed);else bot.energy=Math.min(100,bot.energy+dt*3.4);
+  if(bot.task==='swim'&&bot.mode==='go')bot.energy=Math.max(0,bot.energy-dt*1.8);
+  if(bot.posture==='rampe')bot.energy=Math.max(0,bot.energy-dt*.4);
+  let dmg=0,cause='',label='';
+  if(bot.thirst<=0&&1.65>dmg){dmg=1.65;cause='soif';label='déshydratation';}
+  if(bot.hunger<=0&&1.05>dmg){dmg=1.05;cause='faim';label='famine';}
+  if(bot.energy<=0&&dmg<.72){dmg=.72;cause='effondrement';label='épuisement total';}
+  if(dmg>0)milaApplyInjury(bot,dt*dmg,cause,label,18);
+  if(bot.health<=0)return;
+  const s=milaSensors(bot);
+  if(s.douleur>=52&&!bot._painLogged){bot._painLogged=true;logJudge(bot.name+' ressent une douleur '+(s.douleur>=75?'insoutenable':'forte')+' : '+s.soif_texte+'.',true,'pain');}
+  if(s.douleur<38)bot._painLogged=false;
+}
+function milaTickTwinHumanMove(dt){
+  // Le déplacement manuel est appliqué dans updateCamera ; ici on gère uniquement les actions.
+}
+function milaTickBodyTask(bot,dt){
+  if(!bot.alive)return;
+  if(bot.task==='jump'){return;}
+  if(bot.task==='fight'){return;}
+  if(bot.mode==='go'){
+    if(bot.task==='free'){bot.mode='idle';return;}
+    const st=STATIONS[bot.target]||STATIONS.camp;
+    const dx=st.x-bot.x,dz=st.z-bot.z,dist=Math.hypot(dx,dz);
+    if(dist<.36){bot.mode='use';bot.actionT=milaActionDuration(bot);bot.moving=false;turnToward(bot,st.x+(bot.id==='grok'?.4:-.4),st.z,1);}
+    else if(!(humanControl&&bot.id==='twin'&&performance.now()-(milaPlayer.movedAt||0)<70)){
+      const sp=bot.speed*(bot.energy<22?.72:1)*(bot.health<28?.58:bot.health<50?.82:1),ux=dx/dist,uz=dz/dist;
+      bot.x+=ux*sp*dt;bot.z+=uz*sp*dt;bot.moving=true;bot.walk+=sp*dt*2.5;turnToward(bot,st.x,st.z,dt);
+    }
+  }else if(bot.mode==='use'){
+    bot.moving=false;bot.actionT-=dt;
+    if(bot.actionT<=0){finishUse(bot);bot.mode='idle';bot.think=bot.id==='twin'&&humanControl?.6:.3+Math.random()*.55;bot.hurting=false;if(!humanControl)aiPrefetchDecision(bot);}
+  }else{
+    if(!(humanControl&&bot.id==='twin'&&performance.now()-(milaPlayer.movedAt||0)<70))bot.moving=false;
+    if(bot.id==='twin'&&humanControl){bot.think=Math.max(.2,bot.think-dt);}
+    else{bot.think-=dt;if(bot.think<=0)decide(bot);}
+  }
+}
+const tickSimP12=tickSim;
+tickSim=function(rawDt){
+  tickSimP12(rawDt);
+  if(sim.ended){return;}
+  const dt=Math.min(.12,rawDt)*sim.speed;
+  if(botTwin.alive){milaTickTwinNeeds(botTwin,dt);milaTickBodyTask(botTwin,dt);}
+  for(const b of [botGPT,botGrok,botTwin]){
+    if(!b.alive)continue;
+    milaTickJump(b,dt);milaTickClimbAnim(b,dt);milaHazards(b,dt);milaTickFight(b,dt);
+    if(sim.ended)break;
+  }
+  milaSyncRaft();
+};
+
+
+/* ============================================================
+   MILA — interface du corps : LVS0 prend le contrôle du robot Twin.
+   ============================================================ */
+function milaPlayerNotice(txt){
+  const el=$('p-notice');if(!el)return;el.textContent=txt;clearTimeout(milaPlayerNotice._t);milaPlayerNotice._t=setTimeout(()=>{if(el.textContent===txt)el.textContent='';},3200);
+}
+function milaShowPlayerBar(on){document.body.classList.toggle('me-on',!!on);}
+function milaCostTxt(cost){return Object.keys(cost||{}).map(k=>k+'×'+cost[k]).join(' + ');}
+function milaExecutePlayerAction(action,params){
+  if(!botTwin.alive){milaPlayerNotice('Ce corps ne répond plus.');return false;}
+  const ok=milaExecuteBodyAction(botTwin,action,params||null,null);
+  if(!ok)milaPlayerNotice('Action impossible dans cet état.');
+  milaRefreshPlayerUI(true);return ok;
+}
+function milaNearestNodeType(type){
+  let best=null,bd=99;for(const n of MILA_NODES){if(type&&n.type!==type)continue;if(n.amount<=0)continue;const d=Math.hypot(n.x-botTwin.x,n.z-botTwin.z);if(d<bd){bd=d;best=n;}}
+  return best;
+}
+function milaOpenMenu(items){
+  const menu=$('p-menu');if(!menu)return;menu.innerHTML='';menu.classList.add('on');
+  for(const it of items){
+    const btn=document.createElement('button');btn.type='button';btn.textContent=it.label;btn.disabled=!!it.disabled&&it.disabled!== 'soft';if(it.title)btn.title=it.title;
+    btn.addEventListener('click',()=>{menu.classList.remove('on');if(it.onClick)it.onClick();});
+    menu.appendChild(btn);
+  }
+  if(!items.length){const s=document.createElement('span');s.className='p-empty';s.textContent='Aucune option disponible pour le moment.';menu.appendChild(s);}
+}
+function milaPlayerAttack(){
+  if(!botTwin.alive)return;
+  const list=milaLivingOthers(botTwin);if(!list.length){milaPlayerNotice('Personne autour de vous.');return;}
+  let best=null,bd=1e9;for(const b of list){const d=Math.hypot(b.x-botTwin.x,b.z-botTwin.z);if(d<bd){bd=d;best=b;}}
+  if(!best)return;
+  if(bd>2.15){milaPlayerNotice('Trop loin : approchez-vous à moins de deux mètres pour frapper.');return;}
+  if(botTwin.climbOffset>0)milaDropFromClimb(botTwin);
+  if(milaStrike(botTwin,best)){milaPlayerNotice('Vous frappez '+best.name+' avec '+ (milaBestWeapon(botTwin)==='poing'?'vos poings':'votre '+milaBestWeapon(botTwin))+' !');milaRefreshPlayerUI(true);}
+}
+function milaPlayerNearestGather(){
+  let best=null,bd=4.5;for(const n of MILA_NODES){if(n.amount<=0)continue;const d=Math.hypot(n.x-botTwin.x,n.z-botTwin.z);if(d<bd){bd=d;best=n;}}
+  if(!best){milaPlayerNotice('Aucune ressource à portée immédiate.');return;}
+  const type=best.type;if(type==='bois'&&botTwin.tools.hache)milaExecutePlayerAction('couper',{cible:'bois'});else if((type==='fibre'||type==='noix')&&botTwin.tools.couteau)milaExecutePlayerAction('couper',{cible:type});else milaExecutePlayerAction('ramasser',{cible:type});
+}
+function milaPlayerSpeak(text){
+  text=String(text||'').trim();if(!text)return;if(text.length>180)text=text.slice(0,179)+'…';
+  if(!botTwin.alive){milaPlayerNotice('Ce corps est mort : impossible de parler.');return;}
+  milaPlayer.lastWords={auteur:'LVS0',texte:text,at:sim.time};
+  logJudge('LVS0, depuis le corps de Twin : « '+text+' »',true,'social');
+  queueSpeech('twin',text,Math.max(2200,1700+text.length*38),0);lastUserAsk=performance.now()-2600;
+  for(const b of [botGPT,botGrok]){
+    if(!b.alive)continue;const d=Math.hypot(b.x-botTwin.x,b.z-botTwin.z);if(d>15)continue;
+    b.heardPlayer={auteur:'LVS0',texte:text,at:sim.time};
+    if(aiLive.next[b.id])delete aiLive.next[b.id];
+    if(b.mode==='idle'&&b.task!=='fight')b.think=Math.min(b.think==null?.2:b.think,.12);
+    aiPrefetchDecision(b);
+  }
+}
+function milaToggleControl(on){
+  if(on===undefined)on=!humanControl;
+  if(on&&!botTwin.alive){milaPlayerNotice('Ce corps a été détruit. Les agents continuent sans lui.');return;}
+  humanControl=!!on;milaPlayer.control=humanControl;
+  const btn=$('btn-me');if(btn){btn.classList.toggle('on',humanControl);btn.textContent=humanControl?'QUITTER':'MOI';}
+  if(humanControl){
+    botTwin.mode='idle';botTwin.task='patrol';botTwin.think=3;botTwin.aiBusy=false;botTwin.posture=botTwin.posture==='mort'?'debout':botTwin.posture;
+    cam.yaw=Math.PI-botTwin.yaw;cam.pitch=-.16;cam.vx=cam.vy=cam.vz=0;
+    milaShowPlayerBar(true);milaPlayerNotice('Vous habitez le corps de Twin. ZQSD/WASD pour marcher, glisser pour viser, Espace pour sauter, F pour frapper.');
+    logJudge('LVS0 prend le contrôle du corps de Twin et s’incruste parmi les agents.',true,'social');
+  }else{
+    milaShowPlayerBar(false);botTwin.think=.25;botTwin.mode='idle';botTwin.task='patrol';
+    try{const m=$('p-menu');if(m)m.classList.remove('on');}catch(e){}
+    logJudge('LVS0 rend le corps de Twin à son pilote autonome.',false,'social');
+  }
+  milaRefreshPlayerUI(true);
+}
+function milaPlayerTargetOfNearest(){
+  const list=milaLivingOthers(botTwin).slice().sort((a,b)=>Math.hypot(a.x-botTwin.x,a.z-botTwin.z)-Math.hypot(b.x-botTwin.x,b.z-botTwin.z));return list[0]||null;
+}
+function milaBuildPlayerUI(){
+  const bar=$('milabar');
+  if(bar&&!$('btn-me')){
+    const b=document.createElement('button');b.type='button';b.id='btn-me';b.textContent='MOI';b.title='Prendre le corps de Twin ou le quitter';
+    bar.appendChild(b);b.addEventListener('click',()=>milaToggleControl());
+  }
+  if(!$('playerbar')){
+    const pb=document.createElement('div');pb.id='playerbar';
+    pb.innerHTML='<div class="pb-head"><span class="pb-title">CORPS DE TWIN <i>— LVS0</i></span><span id="p-stats"></span><span id="p-thought"></span></div><div id="p-inv"></div><div class="pb-row" id="p-actions"></div><div id="p-menu"></div><div class="pb-say"><input id="p-say" maxlength="180" autocomplete="off" placeholder="Parler aux agents…"><button type="button" id="p-send">PARLER</button></div><div id="p-notice"></div>';
+    document.body.appendChild(pb);
+    const acts=[
+      ['RAMASSER','ramasser','Ramasser la ressource la plus proche ou choisir'],['COUPER','couper','Couper du bois ou des fibres avec un outil'],
+      ['PÊCHER','pecher','Pêcher avec une lance'],['BOIRE','boire','Aller boire à la réserve'],['MANGER','manger','Aller manger'],['REPOSER','se_reposer','Se reposer'],['FABRIQUER','fabriquer','Fabriquer un outil'],['CONSTRUIRE','construire','Construire un ouvrage, dont le radeau'],
+      ['SAUTER','sauter','Sauter dans la direction du regard'],['FRAPPER','frapper','Frapper un adversaire à portée'],['GRIMPER','grimper','Grimper rocher, palmier ou falaise'],['DESCENDRE','descendre','Redescendre ou quitter le radeau'],['NAGER','nager','Nager vers la plage'],['MONTER','monter_radeau','Monter sur le radeau construit'],['NAVIGUER','naviguer','Naviguer avec le radeau'],
+      ['À GENOUX','s_agenouiller','Se mettre à genoux'],['ASSIS','s_asseoir','S’asseoir'],['ALLONGÉ','se_coucher','Se coucher au sol'],['FAIRE LE MORT','faire_le_mort','Faire le mort'],['RELEVER','se_relever','Se relever'],['RAMPER','ramper','Ramper au sol']
+    ];
+    const row=$('p-actions');
+    for(const [label,act,title] of acts){
+      const b=document.createElement('button');b.type='button';b.dataset.act=act;b.textContent=label;b.title=title;row.appendChild(b);
+      b.addEventListener('click',()=>milaPlayerClickAction(act));
+    }
+    $('p-send').addEventListener('click',()=>{const inp=$('p-say');const v=inp.value;inp.value='';milaPlayerSpeak(v);inp.focus();});
+    $('p-say').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('p-send').click();}e.stopPropagation();});
+  }
+  if(!document.querySelector('.twin-thought')){
+    const el=document.createElement('div');el.className='thought twin-thought';el.style.setProperty('--accent','#ffb46a');
+    el.innerHTML='<span class="thlabel">TWIN</span><span class="thtxt"></span>';document.body.appendChild(el);milaTwinThoughtEl=el;
+  }
+}
+let milaTwinThoughtEl=null;
+function milaPlayerClickAction(act){
+  if(!botTwin.alive){milaPlayerNotice('Ce corps ne répond plus.');return;}
+  const menu=$('p-menu');if(menu)menu.classList.remove('on');
+  if(act==='ramasser'){
+    milaOpenMenu(MILA_NODES.filter(n=>n.type!=='poisson'&&n.amount>0).map(n=>{const d=Math.hypot(n.x-botTwin.x,n.z-botTwin.z);return {label:n.type.toUpperCase()+' · '+n.label+' ('+d.toFixed(1)+' m, reste '+n.amount+')',onClick:()=>milaExecutePlayerAction('ramasser',{cible:n.type})};}));
+  }else if(act==='couper'){
+    const opts=[{type:'bois',tool:'hache',label:'BOIS · branches mortes (hache)'},{type:'fibre',tool:'couteau',label:'FIBRE · roseaux (couteau)'},{type:'noix',tool:'couteau',label:'NOIX · cocos (couteau)'}];
+    milaOpenMenu(opts.map(o=>({label:o.label+(botTwin.tools[o.tool]?'':' — outil manquant'),disabled:!botTwin.tools[o.tool],onClick:()=>{if(!botTwin.tools[o.tool])milaPlayerNotice('Il faut d’abord fabriquer : '+o.tool+'.');else milaExecutePlayerAction('couper',{cible:o.type});}})));
+  }else if(act==='pecher'){
+    if(!botTwin.tools.lance)milaPlayerNotice('Il faut fabriquer une lance pour pêcher.');else milaExecutePlayerAction('pecher',{});
+  }else if(act==='fabriquer'){
+    const items=Object.values(MILA_RECIPES).filter(r=>r.type==='outil'&&!botTwin.tools[r.id]);
+    milaOpenMenu(items.map(r=>{const can=milaCanAfford(botTwin,r);return {label:r.nom.toUpperCase()+' · '+milaCostTxt(r.cost)+(can?'':' — matériaux manquants'),disabled:!can,title:r.desc,onClick:()=>{if(!milaCanAfford(botTwin,r))milaPlayerNotice('Matériaux insuffisants pour '+r.nom+'.');else milaExecutePlayerAction('fabriquer',{objet:r.id,cible:r.id});}};}));
+  }else if(act==='construire'){
+    const items=Object.values(MILA_RECIPES).filter(r=>r.type==='construction'&&!milaBuilt[r.id]);
+    milaOpenMenu(items.map(r=>{const can=milaCanAfford(botTwin,r);return {label:r.nom.toUpperCase()+' · '+milaCostTxt(r.cost)+(can?'':' — matériaux manquants'),disabled:!can,title:r.desc,onClick:()=>{if(!milaCanAfford(botTwin,r))milaPlayerNotice('Matériaux insuffisants pour '+r.nom+'.');else milaExecutePlayerAction('construire',{objet:r.id});}};}));
+  }else if(act==='grimper'){
+    milaOpenMenu(Object.keys(MILA_CLIMBS).map(k=>{const c=MILA_CLIMBS[k];const d=Math.hypot(c.x-botTwin.x,c.z-botTwin.z);return {label:k.toUpperCase()+' · '+c.height.toFixed(1)+' m ('+d.toFixed(1)+' m)',onClick:()=>{const ok=milaExecuteBodyAction(botTwin,'grimper',{site:k},null);if(!ok)milaPlayerNotice('Impossible de grimper ici.');}};}));
+  }else if(act==='naviguer'){
+    if(!milaBuilt.radeau||!botTwin.onRaft||botTwin.raftId!=='nouveau'){milaPlayerNotice('Montez d’abord sur le radeau construit.');return;}
+    milaOpenMenu(Object.keys(MILA_NAV).map(k=>({label:MILA_NAV[k].label.toUpperCase(),onClick:()=>{const ok=milaExecuteBodyAction(botTwin,'naviguer',{destination:k},null);if(!ok)milaPlayerNotice('Le radeau ne peut pas partir d’ici.');}})));
+  }else if(act==='frapper'){
+    milaPlayerAttack();
+  }else if(act==='monter_radeau'){
+    if(milaStartBoard(botTwin))milaPlayerNotice('Vous allez monter sur le radeau.');else milaPlayerNotice('Aucun radeau terminé : il faut d’abord le construire.');
+  }else if(act==='sauter'){
+    if(!milaStartJump(botTwin))milaPlayerNotice('Impossible de sauter maintenant.');
+  }else milaExecutePlayerAction(act,{});
+}
+function milaRefreshPlayerUI(force){
+  const now=performance.now();if(!force&&now-(milaRefreshPlayerUI._at||0)<280)return;milaRefreshPlayerUI._at=now;
+  const stats=$('p-stats');if(!stats)return;
+  if(!botTwin.alive){stats.textContent='CORPS DÉTRUIT';}
+  else{
+    const s=milaSensors(botTwin);
+    stats.innerHTML='SANTÉ <b>'+Math.round(botTwin.health)+'</b> · FAIM <b>'+Math.round(botTwin.hunger)+'</b> · SOIF <b>'+Math.round(botTwin.thirst)+'</b> · ÉNERGIE <b>'+Math.round(botTwin.energy)+'</b> · DOULEUR <b>'+s.douleur+'</b>';
+  }
+  const inv=$('p-inv');if(inv){const it=[];for(const k of MILA_KEYS)if(botTwin.inv&&botTwin.inv[k]>0)it.push(k+' '+botTwin.inv[k]);const tl=[];for(const k of MILA_TOOL_KEYS)if(botTwin.tools&&botTwin.tools[k])tl.push(k);inv.textContent='SAC · '+(it.length?it.join(' · '):'vide')+(tl.length?'  |  OUTILS · '+tl.join(', '):'')+'  |  '+statusLabel(botTwin);}
+  const th=$('p-thought');if(th){th.textContent=humanControl?(botTwin.health<22?'Vous ressentez une douleur atroce.':botTwin.burn>.18?'Vous brûlez !':''):('PENSÉE DE TWIN · '+thoughtFor(botTwin));}
+}
+const updateThoughtsOriginal=updateThoughts;
+updateThoughts=function(){
+  updateThoughtsOriginal();
+  const el=milaTwinThoughtEl;if(!el)return;
+  const visible=botTwin.alive&&!humanControl&&Math.hypot(cam.x-botTwin.x,cam.z-botTwin.z)<40;
+  if(!visible){el.classList.remove('on');return;}
+  const h=robotHeadPos(botTwin);h[1]+=.56;const p=m4project(viewProjCur,h);if(p[2]<=.02){el.classList.remove('on');return;}
+  const sx=clamp((p[0]*.5+.5)*innerWidth,112,innerWidth-112),sy=clamp((-p[1]*.5+.5)*innerHeight,88,innerHeight-88);
+  el.style.transform='translate('+Math.round(sx)+'px,'+Math.round(sy)+'px) translate(-50%,-100%)';
+  const txt=thoughtFor(botTwin);if(el._txt!==txt){el._txt=txt;el.querySelector('.thtxt').textContent=txt;}el.classList.add('on');
+};
+const updateCameraP12=updateCamera;
+updateCamera=function(dt){
+  if(!humanControl||!botTwin.alive){return updateCameraP12(dt);}
+  let f=0,r=0;if(keys.KeyW||keys.KeyZ||keys.ArrowUp)f+=1;if(keys.KeyS||keys.ArrowDown)f-=1;if(keys.KeyD||keys.ArrowRight)r+=1;if(keys.KeyA||keys.KeyQ||keys.ArrowLeft)r-=1;
+  const locked=botTwin.posture==='couche'||botTwin.posture==='assis'||botTwin.posture==='mort'||botTwin.task==='playdead';
+  const onRaft=botTwin.onRaft&&botTwin.raftId==='nouveau';
+  if(locked&&(f||r)){milaPlayerNotice('Relevez-vous d’abord avec RELEVER.');f=0;r=0;}
+  if(onRaft&&(f||r)){milaPlayerNotice('Utilisez NAVIGUER pour déplacer le radeau.');f=0;r=0;}
+  if(f||r){
+    const len=Math.hypot(f,r);if(len>1){f/=len;r/=len;}
+    const sy=Math.sin(cam.yaw),cy=Math.cos(cam.yaw);let dx=sy*f+cy*r,dz=-cy*f+sy*r;
+    const sprint=keys.ShiftLeft||keys.ShiftRight;let speed=2.25*(sprint?1.58:1)*(botTwin.posture==='rampe'?.42:1);
+    if(botTwin.health<30)speed*=.67;if(botTwin.energy<18)speed*=.77;
+    botTwin.x+=dx*speed*dt;botTwin.z+=dz*speed*dt;botTwin.yaw=Math.atan2(dx,dz);botTwin.moving=true;botTwin.walk+=speed*dt*2.5;
+    if(botTwin.climbOffset>0)milaDropFromClimb(botTwin);
+    if(botTwin.task!=='fight'&&botTwin.task!=='jump'){if(botTwin.mode!=='idle'||!(botTwin.task==='free'||botTwin.task==='crawl')){botTwin.mode='idle';botTwin.task=botTwin.posture==='rampe'?'crawl':'free';botTwin.aiBusy=false;}}
+    botTwin.think=2.5;milaPlayer.movedAt=performance.now();
+    const cx=botTwin.x-ISL.cx,cz=botTwin.z-ISL.cz,rr=Math.hypot(cx,cz);if(rr>44){botTwin.x=ISL.cx+cx/rr*44;botTwin.z=ISL.cz+cz/rr*44;}
+  }
+  const dist=4.35,cp=Math.cos(cam.pitch);
+  const ty=robotBaseY(botTwin)+1.18;
+  cam.x=botTwin.x-Math.sin(cam.yaw)*cp*dist;
+  cam.z=botTwin.z+Math.cos(cam.yaw)*cp*dist;
+  cam.y=ty-Math.sin(cam.pitch)*dist;
+  const minY=Math.max(terrainHeight(cam.x,cam.z)+1.0,.9);if(cam.y<minY)cam.y=minY;
+  cam.vx=cam.vy=cam.vz=0;
+};
+window.addEventListener('keydown',e=>{
+  if(!humanControl||!botTwin.alive)return;
+  const tag=(e.target&&e.target.tagName)||'';if(tag==='INPUT'||tag==='TEXTAREA')return;
+  if(e.code==='Space'&&!e.repeat){e.preventDefault();milaStartJump(botTwin);}
+  else if(e.code==='KeyF'&&!e.repeat){e.preventDefault();milaPlayerAttack();}
+  else if(e.code==='KeyE'&&!e.repeat){e.preventDefault();milaPlayerNearestGather();}
+});
+const milaTickWorldP12=milaTickWorld;
+milaTickWorld=function(dt){milaTickWorldP12(dt);milaRefreshPlayerUI(false);};
+milaBuildPlayerUI();milaRefreshPlayerUI(true);
+aiBadge();
