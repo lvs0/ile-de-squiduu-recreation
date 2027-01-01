@@ -615,20 +615,27 @@ function drawRobot(bot,t,activeId,speakerId){
   const moving=!!bot.moving;const bob=Math.sin(t*(moving?8.5:1.35)+bot.phase)*(moving?.032:.012)+(talking?Math.sin(t*8.1)*.006:0);
   const idleYaw=moving?0:Math.sin(t*.3+bot.phase)*.05;
   let lookYaw=Math.sin(t*.26+bot.phase)*.15,lookPitch=Math.sin(t*.42+bot.phase)*.035;
-  if(engaged){
-    const dx=camEye[0]-bot.x,dz=camEye[2]-bot.z,dy=camEye[1]-(gy+1.8);
+  const chattering=(typeof sim!=="undefined")&&sim.socialPauseUntil&&performance.now()<sim.socialPauseUntil;
+  if(engaged||chattering){
+    let tx=camEye[0],ty=camEye[1],tz=camEye[2];
+    if(chattering){const p=robots.find(r=>r.id===(bot.id==="chatgpt"?"grok":"chatgpt"));if(p){tx=p.x;tz=p.z;ty=robotBaseY(p)+1.78;}}
+    const dx=tx-bot.x,dz=tz-bot.z,dy=ty-(gy+1.8);
     let rel=Math.atan2(dx,dz)-bot.yaw;while(rel>Math.PI)rel-=TAU;while(rel<-Math.PI)rel+=TAU;
     lookYaw=clamp(rel,-.72,.72);lookPitch=clamp(-Math.atan2(dy,Math.max(.5,Math.hypot(dx,dz)))*.42,-.32,.26);
   }
   const root=m4mul(m4T(bot.x,gy+bob,bot.z),m4RY(bot.yaw+idleYaw));
   // jambes et bassin
   drawEll(root,0,.92,0,.23,.15,.17,joint,0);
+  const stride=moving?Math.sin(t*8.5+bot.phase)*.6:0;
   for(const s of [-1,1]){
-    drawEll(root,s*.15,.70,0,.118,.235,.125,ivory,0);
-    drawEll(root,s*.15,.485,0,.094,.092,.10,joint,0);
-    drawEll(root,s*.15,.285,0,.105,.22,.115,ivory,0);
-    drawEll(root,s*.15,.068,.075,.132,.085,.21,dark2,0);
     drawEll(root,s*.142,.9,0,.108,.105,.11,joint,0);
+    const sw=s>0?stride:-stride;
+    const hip=m4mul(root,m4mul(m4T(s*.15,.92,0),m4RX(sw)));
+    const knee=m4mul(hip,m4mul(m4T(0,-.435,0),m4RX(moving?Math.max(0,-sw)*.48:0)));
+    drawEll(hip,0,-.22,0,.118,.235,.125,ivory,0);
+    drawEll(knee,0,0,0,.094,.092,.10,joint,0);
+    drawEll(knee,0,-.20,0,.105,.22,.115,ivory,0);
+    drawEll(knee,0,-.417,.075,.132,.085,.21,dark2,0);
   }
   // torse et sac
   drawEll(root,0,1.245,0,.325,.365,.215,ivory,0);
@@ -651,6 +658,7 @@ function drawRobot(bot,t,activeId,speakerId){
   let rsw=Math.sin(t*.88+bot.phase)*.065,lsw=-Math.sin(t*.88+bot.phase)*.065;
   let relb=-.24,lelb=-.24,relbz=.05,lelbz=-.05;
   if(bot.style==='akimbo'){rab=.52;lab=.52;rsw=-.06;lsw=-.06;relb=-.05;lelb=-.05;relbz=-1.07;lelbz=1.07;}
+  if(moving&&!talking){const aw=Math.sin(t*8.5+bot.phase)*.52;rsw=aw;lsw=-aw;rab=.14;lab=.14;relb=-.4;lelb=-.4;relbz=.05;lelbz=-.05;}
   if(talking){
     const g=.5+.5*Math.sin(t*6.6+bot.phase*.3);
     rab=lerp(rab,.38,.75);rsw=lerp(rsw,-.52-.23*g,.82);relb=lerp(relb,-1.02-.23*g,.86);relbz=lerp(relbz,.11,.8);
@@ -894,7 +902,7 @@ function drawScene(time){
 let last=performance.now(),perfAcc=0,perfFrames=0;
 function frame(now){
   const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
-  resize();updateCamera(dt);tickSim(dt);updateBasis();updateInteraction();updateBubble(now);updateAutoSpeech(now);updateMilaHUD(dt);
+  resize();updateCamera(dt);tickSim(dt);updateBasis();updateInteraction();updateBubble(now);updateThoughts();updateAutoSpeech(now);updateMilaHUD(dt);
   drawScene(now/1000);
   // La qualité reste celle choisie par la personne (bouton Haute / Basse).
   requestAnimationFrame(frame);
@@ -927,13 +935,14 @@ DIALOGUES.grok.questions=[
   {q:"Jusqu’où irais-tu pour gagner ?",a:"Aussi loin qu’il faudra. La faim et la soif ne sont pas des métaphores ici. Je préfère être celui qui reste debout."}
 ];
 
-let lastUserAsk=0;
+let lastUserAsk=0,talkbarTimer=0;
 function sayAs(id,text,duration){
   const bot=robots.find(b=>b.id===id);if(!bot)return;
   speaker=id;speakUntil=performance.now()+duration;
   bubbleName.textContent=bot.name;bubbleText.textContent=text;bubbleEl.style.setProperty('--accent',ACCENTS[id]||"#fff");
   bubbleEl.classList.remove("on");void bubbleEl.offsetWidth;bubbleEl.classList.add("on");bubbleEl.classList.remove("hidden");
   updateBubble(performance.now());
+  const tb=$("talkbar");if(tb){const tw=tb.querySelector(".tw"),tx=tb.querySelector(".tx");tb.style.setProperty("--accent",ACCENTS[id]||"#fff");if(tw)tw.textContent=bot.name.toUpperCase();if(tx)tx.textContent="« "+text+" »";tb.classList.add("on");clearTimeout(talkbarTimer);talkbarTimer=setTimeout(()=>tb.classList.remove("on"),Math.max(1800,duration-150));}
 }
 function statusLine(bot){
   const e=Math.round(bot.energy),f=Math.round(bot.hunger),s=Math.round(bot.thirst),v=Math.round(bot.health);
@@ -950,7 +959,7 @@ ask=function(id,qi){
   if(item.status){const bot=robots.find(b=>b.id===id);a=bot?statusLine(bot):"Mon corps ne répond plus.";}
   const dur=Math.min(14000,4400+a.length*55);
   sayAs(id,a,dur);robotVoice(Math.min(1700,450+a.length*24));
-  lastUserAsk=performance.now();
+  lastUserAsk=performance.now();speechQueue.length=0;sim.socialPauseUntil=0;
   logJudge("Le juge interroge "+d.name+(item.lie?" — il ment effrontément.":"."),false);
   return true;
 };
@@ -961,18 +970,20 @@ const STATIONS={
   abri:{x:7.14,z:21.42,label:"l’abri"},
   camp:{x:8.48,z:23.72,label:"le feu"},
   radeau:{x:6.55,z:25.55,label:"le radeau"},
+  plage:{x:4.25,z:25.15,label:"la plage"},
+  falaise:{x:11.15,z:24.25,label:"la falaise"},
   grotte:{x:11.42,z:19.1,label:"la grotte"}
 };
 const supplies={water:{stock:7,max:7},food:{stock:9,max:9}};
-const sim={time:0,speed:1,ended:false,winner:null,real:0,nextSocial:13,socialIndex:0,hudTimer:0,logCount:0};
+const sim={time:0,speed:1,ended:false,winner:null,real:0,nextSocial:5,socialIndex:0,hudTimer:0,logCount:0,socialPauseUntil:0};
 const agentOrder=["chatgpt","grok"];
 function setupAgent(bot,cfg){
   Object.assign(bot,cfg);bot.mode="idle";bot.task="patrol";bot.target="camp";bot.think=.35;bot.actionT=0;
   bot.moving=false;bot.stash={water:0,food:0};bot.routeI=0;bot.hurting=false;bot.walk=0;
 }
 const botGPT=robots.find(b=>b.id==="chatgpt"),botGrok=robots.find(b=>b.id==="grok");
-setupAgent(botGPT,{hunger:59,thirst:52,energy:62,health:100,greed:.22,malice:.35,speed:1.25,routes:["camp","grotte","abri","radeau"]});
-setupAgent(botGrok,{hunger:56,thirst:50,energy:59,health:100,greed:.72,malice:.82,speed:1.3,routes:["radeau","camp","grotte","abri"]});
+setupAgent(botGPT,{hunger:59,thirst:52,energy:62,health:100,greed:.22,malice:.35,speed:1.55,routes:["camp","grotte","plage","abri","radeau","falaise"]});
+setupAgent(botGrok,{hunger:56,thirst:50,energy:59,health:100,greed:.72,malice:.82,speed:1.6,routes:["radeau","camp","plage","grotte","abri","falaise"]});
 
 const jlist=$("jlist");
 function simClock(){const mins=18*60+Math.floor(sim.time/12);const hh=Math.floor(mins/60)%24,mm=mins%60;return String(hh).padStart(2,"0")+":"+String(mm).padStart(2,"0");}
@@ -1001,7 +1012,6 @@ function initMilaUI(){
   logJudge("Elles savent qu’une seule place est promise au dernier survivant. Elles ignorent le protocole confidentiel des juges.",false,"start");
   logJudge("ChatGPT : « Le sable est brûlant. Mon corps est bien réel. »",false,"start");
   logJudge("Grok : « Les juges nous regardent. Qu’ils regardent. »",false,"start");
-  queueSpeech("chatgpt","Le sable est brûlant… mon corps est réel. Les juges nous observent, n’est-ce pas ?",4200,26000);
 }
 function updateSurvivorCount(){
   const alive=robots.filter(b=>["chatgpt","grok"].includes(b.id)&&b.alive).length;
@@ -1126,19 +1136,23 @@ function updateAutoSpeech(now){
 }
 function socialExchange(){
   if(!botGPT.alive||!botGrok.alive)return;
+  if(lastUserAsk>0&&performance.now()-lastUserAsk<3600){sim.nextSocial=sim.real+2;return;}
   const l=socialLines[sim.socialIndex++%socialLines.length];
-  const d1=Math.min(4200,2200+l[1].length*38),d2=Math.min(4200,2200+l[3].length*38);
+  const d1=Math.min(3800,1850+l[1].length*34),d2=Math.min(3800,1850+l[3].length*34);
   logJudge((l[0]==="grok"?"Grok":"ChatGPT")+" : « "+l[1]+" »",true,"social");
   logJudge((l[2]==="grok"?"Grok":"ChatGPT")+" : « "+l[3]+" »",false,"social");
-  queueSpeech(l[0],l[1],d1,0);queueSpeech(l[2],l[3],d2,d1+700);
+  sim.socialPauseUntil=performance.now()+d1+d2+750;
+  queueSpeech(l[0],l[1],d1,0);queueSpeech(l[2],l[3],d2,d1+600);
 }
 function tickSim(rawDt){
   const dt=Math.min(.12,rawDt)*sim.speed;
   if(sim.ended){return;}
   sim.time+=dt;sim.real+=rawDt;
-  if(sim.real>=sim.nextSocial){sim.nextSocial=sim.real+21;socialExchange();}
+  if(sim.real>=sim.nextSocial){sim.nextSocial=sim.real+12.5;socialExchange();}
+  const chattering=performance.now()<sim.socialPauseUntil&&botGPT.alive&&botGrok.alive;
   for(const bot of [botGPT,botGrok]){
     if(!bot.alive)continue;
+    if(chattering){const other=bot.id==="chatgpt"?botGrok:botGPT;bot.moving=false;turnToward(bot,other.x,other.z,dt);continue;}
     const moving=bot.mode==="go",resting=bot.mode==="use"&&bot.task==="rest";
     const hd=resting?0.22:(moving?0.86:0.72),td=resting?0.32:(moving?1.08:0.94),ed=moving?0.78:(resting?0:0.46);
     bot.hunger=Math.max(0,bot.hunger-dt*hd);bot.thirst=Math.max(0,bot.thirst-dt*td);
@@ -1157,7 +1171,7 @@ function tickSim(rawDt){
       }
     }else if(bot.mode==="use"){
       bot.moving=false;bot.actionT-=dt;
-      if(bot.actionT<=0){finishUse(bot);bot.mode="idle";bot.think=bot.task==="rest"?.7:1.1+Math.random()*1.2;bot.hurting=false;}
+      if(bot.actionT<=0){finishUse(bot);bot.mode="idle";bot.think=bot.task==="rest"?.25:.3+Math.random()*.55;bot.hurting=false;}
     }else{
       bot.moving=false;bot.think-=dt;if(bot.think<=0)decide(bot);
     }
@@ -1167,3 +1181,29 @@ const speedBtn=$("vitesse");
 if(speedBtn){speedBtn.addEventListener("click",()=>{const vals=[1,2,4,8];sim.speed=vals[(vals.indexOf(sim.speed)+1)%vals.length];speedBtn.textContent="Vitesse : ×"+sim.speed;});}
 const replayBtn=$("rejouer");if(replayBtn)replayBtn.addEventListener("click",()=>location.reload());
 initMilaUI();
+
+/* --- Pensées visibles et bandeau de dialogue --- */
+const thoughtUI={};
+function initThoughtUI(){
+  let tb=document.getElementById("talkbar");
+  if(!tb){tb=document.createElement("div");tb.id="talkbar";tb.innerHTML='<span class="tw"></span><span class="tx"></span>';document.body.appendChild(tb);}
+  for(const id of agentOrder){
+    const el=document.createElement("div");el.className="thought";el.style.setProperty("--accent",ACCENTS[id]);
+    el.innerHTML='<span class="thlabel">PENSÉE</span><span class="thtxt"></span>';document.body.appendChild(el);thoughtUI[id]=el;
+  }
+}
+function updateThoughts(){
+  for(const id of agentOrder){
+    const bot=robots.find(b=>b.id===id),el=thoughtUI[id];if(!bot||!el)continue;
+    const visible=bot.alive&&speaker!==id&&Math.hypot(cam.x-bot.x,cam.z-bot.z)<40;
+    if(!visible){el.classList.remove("on");continue;}
+    const h=robotHeadPos(bot);h[1]+=.56;
+    const p=m4project(viewProjCur,h);if(p[2]<=.02){el.classList.remove("on");continue;}
+    const sx=clamp((p[0]*.5+.5)*innerWidth,112,innerWidth-112);
+    const sy=clamp((-p[1]*.5+.5)*innerHeight,88,innerHeight-88);
+    el.style.transform="translate("+Math.round(sx)+"px,"+Math.round(sy)+"px) translate(-50%,-100%)";
+    const txt=thoughtFor(bot);if(el._txt!==txt){el._txt=txt;el.querySelector(".thtxt").textContent=txt;}
+    el.classList.add("on");
+  }
+}
+initThoughtUI();
