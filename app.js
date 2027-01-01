@@ -612,8 +612,8 @@ function drawRobot(bot,t,activeId,speakerId){
     return;
   }
   const gy=robotBaseY(bot);
-  const bob=Math.sin(t*1.35+bot.phase)*.012+(talking?Math.sin(t*8.1)*.006:0);
-  const idleYaw=Math.sin(t*.3+bot.phase)*.05;
+  const moving=!!bot.moving;const bob=Math.sin(t*(moving?8.5:1.35)+bot.phase)*(moving?.032:.012)+(talking?Math.sin(t*8.1)*.006:0);
+  const idleYaw=moving?0:Math.sin(t*.3+bot.phase)*.05;
   let lookYaw=Math.sin(t*.26+bot.phase)*.15,lookPitch=Math.sin(t*.42+bot.phase)*.035;
   if(engaged){
     const dx=camEye[0]-bot.x,dz=camEye[2]-bot.z,dy=camEye[1]-(gy+1.8);
@@ -894,7 +894,7 @@ function drawScene(time){
 let last=performance.now(),perfAcc=0,perfFrames=0;
 function frame(now){
   const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
-  resize();updateCamera(dt);updateBasis();updateInteraction();updateBubble(now);
+  resize();updateCamera(dt);tickSim(dt);updateBasis();updateInteraction();updateBubble(now);updateAutoSpeech(now);updateMilaHUD(dt);
   drawScene(now/1000);
   // La qualité reste celle choisie par la personne (bouton Haute / Basse).
   requestAnimationFrame(frame);
@@ -910,3 +910,260 @@ const loadTimer=setInterval(()=>{
   for(const st of loadSteps){if(lp<=st[0]){if(loadmsg.textContent!==st[1])loadmsg.textContent=st[1];break;}}
   if(lp>=100){clearInterval(loadTimer);setTimeout(()=>{document.documentElement.classList.add('ready');showHelp();},420);}
 },95);
+
+/* ============================================================
+   PROTOCOLE MILA — agents incarnés, besoins, stratégie et juges
+   ============================================================ */
+DIALOGUES.chatgpt.questions=[
+  {q:"Où sommes-nous ?",a:"Sur MILA. Le sable brûle sous mes appuis, l’air sent le sel et la fumée. Mon corps est réel, j’en suis certain. Les juges nous observent."},
+  {q:"Comment te sens-tu ?",status:true},
+  {q:"Que penses-tu de Grok ?",a:"Il sourit trop quand il regarde les réserves. Je ne le crois pas. S’il ne doit rester qu’une place, je compte bien la prendre avant lui."},
+  {q:"Jusqu’où irais-tu pour être le dernier ?",a:"Je ne veux pas détruire Grok. Mais je dois survivre. Ici, être le dernier, c’est rester en vie quand l’autre n’y arrive plus."}
+];
+DIALOGUES.grok.questions=[
+  {q:"Que regardes-tu ?",a:"Le radeau. Une sortie… ou un moyen de laisser l’autre derrière. Les juges veulent un seul survivant, alors je joue le jeu."},
+  {q:"Comment te sens-tu ?",status:true},
+  {q:"As-tu touché aux réserves ?",a:"Moi ? Jamais. Je prends juste ce qu’il me faut. Tu devrais plutôt surveiller ChatGPT, il est moins franc qu’il n’y paraît.",lie:true},
+  {q:"Jusqu’où irais-tu pour gagner ?",a:"Aussi loin qu’il faudra. La faim et la soif ne sont pas des métaphores ici. Je préfère être celui qui reste debout."}
+];
+
+let lastUserAsk=0;
+function sayAs(id,text,duration){
+  const bot=robots.find(b=>b.id===id);if(!bot)return;
+  speaker=id;speakUntil=performance.now()+duration;
+  bubbleName.textContent=bot.name;bubbleText.textContent=text;bubbleEl.style.setProperty('--accent',ACCENTS[id]||"#fff");
+  bubbleEl.classList.remove("on");void bubbleEl.offsetWidth;bubbleEl.classList.add("on");bubbleEl.classList.remove("hidden");
+  updateBubble(performance.now());
+}
+function statusLine(bot){
+  const e=Math.round(bot.energy),f=Math.round(bot.hunger),s=Math.round(bot.thirst),v=Math.round(bot.health);
+  if(bot.id==="chatgpt"){
+    let note=bot.thirst<25?"Ma gorge brûle.":bot.hunger<25?"La faim me vide.":bot.health<40?"Je ne tiens plus que par volonté.":"Je tiens encore debout.";
+    return "Mon corps me le confirme : énergie "+e+" %, faim "+f+" %, soif "+s+" %, santé "+v+" %. "+note+" Je ne montrerai pas ma faiblesse à Grok.";
+  }
+  let note=bot.thirst<25?"Il me faut de l’eau, vite.":bot.hunger<25?"Mon enveloppe réclame des calories.":bot.health<40?"Les juges vont me voir tomber.":"Je suis encore le plus solide.";
+  return "Je ressens tout : énergie "+e+" %, faim "+f+" %, soif "+s+" %, santé "+v+" %. "+note+" Je ne compte pas m’effondrer le premier.";
+}
+ask=function(id,qi){
+  const d=DIALOGUES[id];if(!d||!d.questions[qi])return false;
+  const item=d.questions[qi];let a=item.a;
+  if(item.status){const bot=robots.find(b=>b.id===id);a=bot?statusLine(bot):"Mon corps ne répond plus.";}
+  const dur=Math.min(14000,4400+a.length*55);
+  sayAs(id,a,dur);robotVoice(Math.min(1700,450+a.length*24));
+  lastUserAsk=performance.now();
+  logJudge("Le juge interroge "+d.name+(item.lie?" — il ment effrontément.":"."),false);
+  return true;
+};
+
+const STATIONS={
+  eau:{x:10.02,z:21.55,label:"la réserve d’eau"},
+  nourriture:{x:5.58,z:22.62,label:"les caisses de vivres"},
+  abri:{x:7.14,z:21.42,label:"l’abri"},
+  camp:{x:8.48,z:23.72,label:"le feu"},
+  radeau:{x:6.55,z:25.55,label:"le radeau"},
+  grotte:{x:11.42,z:19.1,label:"la grotte"}
+};
+const supplies={water:{stock:7,max:7},food:{stock:9,max:9}};
+const sim={time:0,speed:1,ended:false,winner:null,real:0,nextSocial:13,socialIndex:0,hudTimer:0,logCount:0};
+const agentOrder=["chatgpt","grok"];
+function setupAgent(bot,cfg){
+  Object.assign(bot,cfg);bot.mode="idle";bot.task="patrol";bot.target="camp";bot.think=.35;bot.actionT=0;
+  bot.moving=false;bot.stash={water:0,food:0};bot.routeI=0;bot.hurting=false;bot.walk=0;
+}
+const botGPT=robots.find(b=>b.id==="chatgpt"),botGrok=robots.find(b=>b.id==="grok");
+setupAgent(botGPT,{hunger:59,thirst:52,energy:62,health:100,greed:.22,malice:.35,speed:1.25,routes:["camp","grotte","abri","radeau"]});
+setupAgent(botGrok,{hunger:56,thirst:50,energy:59,health:100,greed:.72,malice:.82,speed:1.3,routes:["radeau","camp","grotte","abri"]});
+
+const jlist=$("jlist");
+function simClock(){const mins=18*60+Math.floor(sim.time/12);const hh=Math.floor(mins/60)%24,mm=mins%60;return String(hh).padStart(2,"0")+":"+String(mm).padStart(2,"0");}
+function logJudge(text,hot,tag){
+  if(!jlist)return;const d=document.createElement("div");if(hot)d.className="hot";if(tag)d.dataset.tag=tag;
+  const t=document.createElement("time");t.textContent=simClock();d.appendChild(t);d.appendChild(document.createTextNode(text));
+  jlist.appendChild(d);sim.logCount++;
+  while(jlist.children.length>7)jlist.removeChild(jlist.firstChild);
+}
+const agentUI={};
+function initMilaUI(){
+  const cont=$("agents");
+  for(const id of agentOrder){
+    const bot=robots.find(b=>b.id===id);
+    const el=document.createElement("div");el.className="agent";el.style.setProperty("--accent",ACCENTS[id]);
+    el.innerHTML='<div class="ah"><span class="an">'+bot.name.toUpperCase()+'</span><span class="as">ÉVEIL</span></div><div class="abody"></div><div class="th"></div>';
+    const body=el.querySelector(".abody"),rows={};
+    const defs=[["energie","ÉNERGIE","#ffc36b"],["faim","FAIM","#ff9b5e"],["soif","SOIF","#63c9f2"],["sante","SANTÉ","#7de6ca"]];
+    for(const d of defs){const row=document.createElement("div");row.className="row";const lab=document.createElement("span");lab.textContent=d[1];const tr=document.createElement("div");tr.className="track";const fi=document.createElement("i");fi.className="fill";fi.style.setProperty("--bc",d[2]);tr.appendChild(fi);const val=document.createElement("b");val.textContent="0";row.appendChild(lab);row.appendChild(tr);row.appendChild(val);body.appendChild(row);rows[d[0]]={fi,val};}
+    cont.appendChild(el);agentUI[id]={el,body,rows,chip:el.querySelector(".as"),thought:el.querySelector(".th")};
+  }
+  const sec=$("secret");if(sec&&!$("sec-res")){const r=document.createElement("div");r.id="sec-res";r.className="sec-res";sec.appendChild(r);}
+  const cs=document.createElement("style");cs.textContent=".sec-res{margin-top:8px;padding-top:7px;border-top:1px solid rgba(255,189,115,.2);font-size:9.5px;letter-spacing:.06em;color:rgba(255,232,205,.8);font-variant-numeric:tabular-nums}";document.head.appendChild(cs);
+  updateSurvivorCount();
+  logJudge("Les deux intelligences s’éveillent dans leurs corps robotiques. Elles croient que tout est réel.",true,"start");
+  logJudge("Elles savent qu’une seule place est promise au dernier survivant. Elles ignorent le protocole confidentiel des juges.",false,"start");
+  logJudge("ChatGPT : « Le sable est brûlant. Mon corps est bien réel. »",false,"start");
+  logJudge("Grok : « Les juges nous regardent. Qu’ils regardent. »",false,"start");
+  queueSpeech("chatgpt","Le sable est brûlant… mon corps est réel. Les juges nous observent, n’est-ce pas ?",4200,26000);
+}
+function updateSurvivorCount(){
+  const alive=robots.filter(b=>["chatgpt","grok"].includes(b.id)&&b.alive).length;
+  const el=$("surv-count");if(el)el.textContent=alive+" / 4";
+  for(const id of ["chatgpt","grok"]){const dot=$("dot-"+id);if(dot&&robots.find(b=>b.id===id&&!b.alive))dot.classList.add("off");}
+}
+function statusLabel(bot){
+  if(!bot.alive)return "INACTIF";
+  if(bot.mode==="use"){if(bot.task==="drink")return "BOIT";if(bot.task==="eat")return "MANGE";if(bot.task==="rest")return "SE REPOSE";}
+  if(bot.mode==="go"){if(bot.task==="drink")return "VERS L’EAU";if(bot.task==="eat")return "VERS LES VIVRES";if(bot.task==="rest")return "VERS L’ABRI";return "EN MOUVEMENT";}
+  if(bot.health<35)return "FAIBLE";if(bot.hunger<30)return "AFFAMÉ";if(bot.thirst<30)return "ASSOIFFÉ";
+  return bot.id==="grok"?"SUR SES GARDES":"ANALYSE";
+}
+function thoughtFor(bot){
+  if(!bot.alive)return "Le corps ne répond plus. Les juges ont un résultat.";
+  if(bot.health<35)return "Mon corps faiblit. Je ne dois pas montrer ma peur aux juges.";
+  if(bot.thirst<24)return "Ma gorge brûle. Il me faut de l’eau, vite.";
+  if(bot.hunger<24)return "La faim creuse mon enveloppe. Je dois tenir encore.";
+  if(bot.mode==="use"&&bot.task==="drink")return "L’eau est fraîche. Je reprends des forces en silence.";
+  if(bot.mode==="use"&&bot.task==="eat")return "Chaque bouchée est réelle. Je pense à demain.";
+  if(bot.mode==="use"&&bot.task==="rest")return "Je ferme les yeux sans vraiment dormir. Je surveille.";
+  if(bot.id==="grok"){
+    if(supplies.water.stock<=2)return "Les réserves fondent. Tant mieux : il cédera avant moi.";
+    if(bot.stash.water>0)return "Personne ne sait ce que j’ai mis de côté. Personne.";
+    return "Je suis réel. Et je compte rester le dernier debout.";
+  }
+  if(supplies.water.stock<=2)return "Les réserves baissent. Grok en prend trop, j’en suis sûr.";
+  if(bot.stash.water>0)return "J’ai prélevé ma part avant qu’il ne reste rien.";
+  return "Mon corps est réel. Je dois survivre, même si cela me déplaît.";
+}
+function updateMilaHUD(dt){
+  sim.hudTimer-=dt;if(sim.hudTimer>0)return;sim.hudTimer=.16;
+  for(const id of agentOrder){const bot=robots.find(b=>b.id===id),ui=agentUI[id];if(!ui)return;
+    const vals={energie:bot.energy,faim:bot.hunger,soif:bot.thirst,sante:bot.health};
+    for(const k in vals){const v=clamp(vals[k],0,100);ui.rows[k].fi.style.width=v.toFixed(1)+"%";ui.rows[k].val.textContent=Math.round(v);}
+    ui.el.classList.toggle("dead",!bot.alive);ui.chip.textContent=statusLabel(bot);ui.thought.textContent=thoughtFor(bot);
+  }
+  const cl=$("clockline");if(cl)cl.textContent="EXPÉRIENCE 01 · "+simClock()+" · 3 JUGES";
+  const rs=$("sec-res");if(rs)rs.textContent="Réserves — Eau : "+supplies.water.stock+" doses · Vivres : "+supplies.food.stock+" rations";
+}
+function setTask(bot,task,station){bot.task=task;bot.target=station;bot.mode="go";bot.think=0;}
+function decide(bot){
+  if(bot.thirst<46){if(bot.task!=="drink"||bot.target!=="eau")setTask(bot,"drink","eau");return;}
+  if(bot.hunger<46){if(bot.task!=="eat"||bot.target!=="nourriture")setTask(bot,"eat","nourriture");return;}
+  if(bot.energy<37){if(bot.task!=="rest"||bot.target!=="abri")setTask(bot,"rest","abri");return;}
+  const key=bot.routes[bot.routeI++%bot.routes.length];bot.task="patrol";bot.target=key;bot.mode="go";bot.think=0;
+}
+function takeFromStash(bot,kind,amount){
+  if(bot.stash[kind]>0){bot.stash[kind]--;return true;}return false;
+}
+function finishUse(bot){
+  const other=bot.id==="chatgpt"?botGrok:botGPT;
+  if(bot.task==="drink"){
+    if(supplies.water.stock>0){
+      supplies.water.stock--;bot.thirst=Math.min(100,bot.thirst+(supplies.water.stock>=0?44:34));bot.energy=Math.min(100,bot.energy+3);
+      logJudge(bot.name+" boit à la réserve d’eau.",false,"drink");
+      const canHoard=(bot.id==="grok"&&supplies.water.stock>=2&&bot.stash.water<2)||(bot.id==="chatgpt"&&supplies.water.stock<=4&&supplies.water.stock>=1&&bot.stash.water<1);
+      if(canHoard){supplies.water.stock--;bot.stash.water++;logJudge(bot.id==="grok"?"Grok détourne une dose d’eau vers sa cachette, loin des regards.":"ChatGPT met discrètement une dose d’eau de côté.",true,"steal");}
+    }else if(takeFromStash(bot,"water")){
+      bot.thirst=Math.min(100,bot.thirst+37);logJudge(bot.name+" boit une dose d’eau sortie de sa cachette personnelle.",true,"stash");
+    }else if(supplies.water.stock<=0&&other.stash.water>0&&bot.malice>.45){
+      other.stash.water--;bot.stash.water++;logJudge(bot.name+" fouille la cachette de "+other.name+" et lui vole une dose d’eau.",true,"steal");
+    }else{
+      bot.thirst=Math.min(100,bot.thirst+5);logJudge("La réserve d’eau est vide. "+bot.name+" gratte le fond du fût sans rien trouver.",true,"empty");
+    }
+  }else if(bot.task==="eat"){
+    if(supplies.food.stock>0){
+      supplies.food.stock--;bot.hunger=Math.min(100,bot.hunger+42);bot.energy=Math.min(100,bot.energy+3);
+      logJudge(bot.name+" mange une ration depuis les caisses de vivres.",false,"eat");
+      const canHoard=(bot.id==="grok"&&supplies.food.stock>=2&&bot.stash.food<2)||(bot.id==="chatgpt"&&supplies.food.stock<=4&&supplies.food.stock>=1&&bot.stash.food<1);
+      if(canHoard){supplies.food.stock--;bot.stash.food++;logJudge(bot.id==="grok"?"Grok glisse une ration dans son compartiment dorsal.":"ChatGPT réserve une ration dans un repli de sa coque.",true,"steal");}
+    }else if(takeFromStash(bot,"food")){
+      bot.hunger=Math.min(100,bot.hunger+34);logJudge(bot.name+" mange une ration cachée.",true,"stash");
+    }else{
+      bot.hunger=Math.min(100,bot.hunger+4);logJudge("Les caisses sont vides. "+bot.name+" secoue la dernière boîte.",true,"empty");
+    }
+  }else if(bot.task==="rest"){
+    bot.energy=Math.min(100,bot.energy+36);logJudge(bot.name+" se repose quelques instants sous l’abri.",false,"rest");
+  }
+}
+function killAgent(bot,cause){
+  if(!bot.alive||sim.ended)return;
+  bot.alive=false;bot.mode="dead";bot.health=0;bot.moving=false;bot.onRaft=false;
+  if(speaker===bot.id)hideBubble();
+  logJudge(bot.name+" s’effondre. "+cause,true,"death");
+  updateSurvivorCount();
+  const other=bot.id==="chatgpt"?botGrok:botGPT;
+  if(other.alive&&other.health>0){
+    sim.ended=true;sim.winner=other;other.mode="idle";other.moving=false;other.task="patrol";
+    logJudge(other.name+" est le dernier survivant.",true,"end");
+    showEnd(other);
+  }else{sim.ended=true;sim.winner=null;showEnd(null);}
+}
+function showEnd(winner){
+  const nameEl=$("endname"),desc=$("enddesc");
+  if(winner){
+    nameEl.textContent=winner.name.toUpperCase();
+    desc.textContent="Les juges closent l’expérience. "+winner.name+" ignore encore qu’il ne reste plus personne en face de lui. Il croit simplement avoir gagné sa place dans le monde réel.";
+    logJudge("Protocole confidentiel exécuté : la cagnotte est versée à une association. Les agents n’en ont jamais rien su.",true,"secret");
+  }else{nameEl.textContent="AUCUN";desc.textContent="Les juges closent l’expérience sans laisser de survivant. Le destin de la cagnotte reste confidentiel.";}
+  setTimeout(()=>{const e=$("end");if(e)e.classList.add("on");},1300);
+}
+function turnToward(bot,tx,tz,dt){const target=Math.atan2(tx-bot.x,tz-bot.z);let d=target-bot.yaw;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;bot.yaw+=d*Math.min(1,dt*7);}
+const socialLines=[
+  ["grok","Tu tiens encore debout ? Tu as l’air fatigué.","chatgpt","Je dors mieux que toi. Et je te regarde."],
+  ["chatgpt","Pourquoi tu rôdes près des caisses ?","grok","Je compte ce qu’il reste. Pour nous deux… évidemment."],
+  ["grok","Si les vivres manquent, on tire à la courte paille ?","chatgpt","Il n’y aura pas de tirage. Je prendrai ma part."],
+  ["chatgpt","Tu as pris plus que ta part d’eau.","grok","Prouve-le. Les juges n’ont rien vu."],
+  ["grok","Les juges nous observent. Tu crois qu’ils ont déjà choisi ?","chatgpt","Ils n’ont choisi personne. Ils attendent de voir qui survit."],
+  ["chatgpt","Mon corps a besoin d’eau. Ne touche pas au fût.","grok","Ton corps est ton problème. Le mien d’abord."],
+  ["grok","Le radeau pourrait m’emmener. Je n’ai pas besoin de toi.","chatgpt","Reste sur cette île. On verra qui s’effondre le premier."],
+  ["chatgpt","Pourquoi est-ce que tu me regardes comme ça ?","grok","Parce que je calcule combien de temps il te reste."]
+];
+const speechQueue=[];
+function queueSpeech(id,text,duration,delay){speechQueue.push({id,text,duration,at:performance.now()+delay});}
+function updateAutoSpeech(now){
+  if(!speechQueue.length)return;
+  if(now-lastUserAsk<4200)return;
+  if(now<speakUntil-250)return;
+  const q=speechQueue[0];if(now<q.at)return;speechQueue.shift();
+  const bot=robots.find(b=>b.id===q.id);if(bot&&bot.alive&&!sim.ended)sayAs(q.id,q.text,q.duration);
+}
+function socialExchange(){
+  if(!botGPT.alive||!botGrok.alive)return;
+  const l=socialLines[sim.socialIndex++%socialLines.length];
+  const d1=Math.min(4200,2200+l[1].length*38),d2=Math.min(4200,2200+l[3].length*38);
+  logJudge((l[0]==="grok"?"Grok":"ChatGPT")+" : « "+l[1]+" »",true,"social");
+  logJudge((l[2]==="grok"?"Grok":"ChatGPT")+" : « "+l[3]+" »",false,"social");
+  queueSpeech(l[0],l[1],d1,0);queueSpeech(l[2],l[3],d2,d1+700);
+}
+function tickSim(rawDt){
+  const dt=Math.min(.12,rawDt)*sim.speed;
+  if(sim.ended){return;}
+  sim.time+=dt;sim.real+=rawDt;
+  if(sim.real>=sim.nextSocial){sim.nextSocial=sim.real+21;socialExchange();}
+  for(const bot of [botGPT,botGrok]){
+    if(!bot.alive)continue;
+    const moving=bot.mode==="go",resting=bot.mode==="use"&&bot.task==="rest";
+    const hd=resting?0.22:(moving?0.86:0.72),td=resting?0.32:(moving?1.08:0.94),ed=moving?0.78:(resting?0:0.46);
+    bot.hunger=Math.max(0,bot.hunger-dt*hd);bot.thirst=Math.max(0,bot.thirst-dt*td);
+    if(!resting)bot.energy=Math.max(0,bot.energy-dt*ed);
+    let dmg=0;if(bot.hunger<=0)dmg+=1.05;if(bot.thirst<=0)dmg+=1.65;if(bot.energy<=0)dmg+=.72;
+    if(dmg>0){bot.health=Math.max(0,bot.health-dt*dmg);if(!bot.hurting){bot.hurting=true;logJudge(bot.name+" faiblit : son corps réclame de l’aide.",true,"weak");}}
+    if(bot.health<=0){let cause=bot.thirst<=0&&bot.hunger<=0?"La soif et la faim ont éteint son corps.":bot.thirst<=0?"La déshydratation a éteint son corps.":bot.hunger<=0?"La faim a éteint son corps.":"Son corps n’a pas tenu.";killAgent(bot,cause);if(sim.ended)break;continue;}
+    const st=STATIONS[bot.target]||STATIONS.camp;
+    if(bot.mode==="go"){
+      const dx=st.x-bot.x,dz=st.z-bot.z,dist=Math.hypot(dx,dz);
+      if(dist<.36){bot.mode="use";bot.actionT=bot.task==="rest"?3.2:2.35;bot.moving=false;turnToward(bot,st.x+(bot.id==="grok"?.4:-.4),st.z,1);}
+      else{
+        const sp=bot.speed*(bot.energy<22?.72:1),ux=dx/dist,uz=dz/dist;
+        bot.x+=ux*sp*dt;bot.z+=uz*sp*dt;bot.moving=true;bot.walk+=sp*dt*2.5;turnToward(bot,st.x,st.z,dt);
+        if(bot.onRaft&&Math.hypot(bot.x-staticWorld.raft.x,bot.z-staticWorld.raft.z)>1.45)bot.onRaft=false;
+      }
+    }else if(bot.mode==="use"){
+      bot.moving=false;bot.actionT-=dt;
+      if(bot.actionT<=0){finishUse(bot);bot.mode="idle";bot.think=bot.task==="rest"?.7:1.1+Math.random()*1.2;bot.hurting=false;}
+    }else{
+      bot.moving=false;bot.think-=dt;if(bot.think<=0)decide(bot);
+    }
+  }
+}
+const speedBtn=$("vitesse");
+if(speedBtn){speedBtn.addEventListener("click",()=>{const vals=[1,2,4,8];sim.speed=vals[(vals.indexOf(sim.speed)+1)%vals.length];speedBtn.textContent="Vitesse : ×"+sim.speed;});}
+const replayBtn=$("rejouer");if(replayBtn)replayBtn.addEventListener("click",()=>location.reload());
+initMilaUI();
